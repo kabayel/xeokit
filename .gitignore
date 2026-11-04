@@ -1,0 +1,10 @@
+node_modules/
+.env
+public/
+node_modules/
+models/
+public/
+.env
+viewer/stderr.log
+.superpowers/
+*.log

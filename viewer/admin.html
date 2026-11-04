@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-Tech Model Görüntüleyici · Kullanıcılar</title>
+<style>
+  :root { --bg: #202830; --panel: #ffffff; --ink: #222; --accent: #1f5f8b; --muted: #777; --line: #e3e3e3; --bad: #d9534f; --ok: #2e8b57; }
+  @media (prefers-color-scheme: dark) { :root { --panel: #2b343d; --ink: #e8edf1; --muted: #9aa7b2; --line: #3a4651; --accent: #5aa9dd; --ok: #6fcf97; } }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); font: 13px/1.4 "Segoe UI", sans-serif; color: var(--ink); }
+  body { padding: 16px; box-sizing: border-box; }
+  .box { background: var(--panel); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.35); padding: 12px 14px; margin: 0 auto 14px; max-width: 1100px; }
+  h1 { margin: 0; font-size: 16px; color: var(--accent); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h1 .who { margin-left: auto; font-weight: normal; font-size: 13px; color: var(--muted); }
+  h2 { margin: 0 0 8px; font-size: 14px; color: var(--accent); }
+  button, input { font: 13px "Segoe UI", sans-serif; }
+  button { padding: 4px 10px; cursor: pointer; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink); }
+  button:hover { background: rgba(127, 180, 238, .25); }
+  button.main { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .6; cursor: default; }
+  input[type=text], input[type=email], input[type=password] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink);
+                                                              box-sizing: border-box; width: 100%; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; align-items: end; }
+  .form label { display: block; color: var(--muted); margin-bottom: 2px; }
+  .form .chk { display: flex; align-items: center; gap: 6px; padding-bottom: 5px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 5px 6px; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; border-top: 0; }
+  td.act { white-space: nowrap; }
+  td.act button { margin-right: 4px; }
+  tr.off td { color: var(--muted); }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 3px; font-size: 11px; background: rgba(127, 180, 238, .25); }
+  #msg { margin-top: 8px; min-height: 18px; }
+  #msg.bad { color: var(--bad); }
+  #msg.ok { color: var(--ok); }
+  .pw { font: 600 14px Consolas, monospace; background: rgba(255, 212, 0, .2); padding: 1px 6px; border-radius: 3px; user-select: all; }
+  .note { color: var(--muted); margin: 6px 0 0; }
+  @media (max-width: 700px) { .hide-s { display: none; } }
+</style>
+<script src="i18n.js"></script>
+</head>
+<body>
+<div class="box">
+  <h1>Kullanıcılar <a href="./" style="font-size:12px;font-weight:normal">Görüntüleyici</a>
+    <span class="who"><span id="who"></span> <button id="logout">Çıkış</button></span></h1>
+  <p class="note" id="mailNote" hidden>E-posta ayarlı değil (.env: SMTP_HOST): üretilen parolalar gönderilemez, bu sayfada gösterilir.</p>
+</div>
+
+<div class="box">
+  <h2>Yeni kullanıcı</h2>
+  <form id="newForm" class="form" autocomplete="off">
+    <div><label for="nUser">Kullanıcı adı</label><input id="nUser" type="text" required pattern="[A-Za-z0-9._\-]{3,64}" title="3-64 harf, rakam, nokta, alt çizgi veya tire"></div>
+    <div><label for="nName">Ad</label><input id="nName" type="text" maxlength="120"></div>
+    <div><label for="nMail">E-posta</label><input id="nMail" type="email" maxlength="255" required></div>
+    <div><label for="nPass">Parola <span style="color:var(--muted)">(boşsa üretilir)</span></label><input id="nPass" type="text" minlength="6" maxlength="200" autocomplete="new-password"></div>
+    <div class="chk"><input id="nAdmin" type="checkbox"><label for="nAdmin" style="margin:0">Yönetici</label></div>
+    <div><button class="main" type="submit" id="nMake">Oluştur ve e-posta gönder</button></div>
+  </form>
+  <div id="msg" aria-live="polite"></div>
+</div>
+
+<div class="box">
+  <h2>Kayıtlı kullanıcılar</h2>
+  <table id="list">
+    <thead><tr><th>Kullanıcı adı</th><th>Ad</th><th>E-posta</th><th>Yönetici</th><th>Durum</th><th class="hide-s">Son giriş</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
+  XKT.applyI18n();
+  if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) for (const node of m.addedNodes) if (node.nodeType === 1) XKT.applyI18n(node); })
+    .observe(document.body, { childList: true, subtree: true });
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const msg = (text, kind = "") => { $("msg").className = kind; $("msg").innerHTML = text; };
+  let me = null, users = [], editing = null;        // editing: user id whose row holds inputs
+
+  async function api(url, body) {
+    const resp = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    if (resp.status === 401) { location.replace("login?next=%2Fadmin"); throw new Error("giriş gerekli"); }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    return data;
+  }
+  /** The answer of a create / reset: whether the mail went, else the password to pass on. */
+  function credentialsMessage(r, what) {
+    if (r.mailed) msg(tx("{what}: kullanıcı adı ve parola {email} adresine gönderildi.", { what: esc(what), email: `<b>${esc(r.user.email)}</b>` }), "ok");
+    else msg(tx("{what}. E-posta gönderilemedi ({error}). Parola: {password} — kullanıcıya iletin.", { what: esc(what), error: esc(r.mailError), password: `<span class="pw">${esc(r.password)}</span>` }), "bad");
+  }
+
+  async function load() {
+    const data = await api("api/admin/users");
+    users = data.users;
+    $("mailNote").hidden = data.mailConfigured;
+    render();
+  }
+  const when = (t) => (t ? new Date(t).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }) : "–");
+  function render() {
+    const body = $("list").querySelector("tbody");
+    body.innerHTML = users.map((u) => u.id === editing ? editRow(u) : `
+      <tr class="${u.isActive ? "" : "off"}" data-id="${u.id}">
+        <td>${esc(u.username)}${u.id === me.id ? ' <span class="tag">siz</span>' : ""}</td>
+        <td>${esc(u.displayName)}</td><td>${esc(u.email)}</td>
+        <td>${u.isAdmin ? "Evet" : ""}</td><td>${u.isActive ? "Aktif" : "Pasif"}</td>
+        <td class="hide-s">${when(u.lastLoginAt)}</td>
+        <td class="act">
+          <button data-do="edit">Düzenle</button>
+          <button data-do="toggle" ${u.id === me.id ? "disabled" : ""}>${u.isActive ? "Pasif yap" : "Aktif yap"}</button>
+          <button data-do="reset">Parola sıfırla</button>
+        </td>
+      </tr>`).join("");
+  }
+  const editRow = (u) => `
+      <tr data-id="${u.id}">
+        <td>${esc(u.username)}</td>
+        <td><input type="text" id="eName" value="${esc(u.displayName)}" maxlength="120"></td>
+        <td><input type="email" id="eMail" value="${esc(u.email)}" maxlength="255"></td>
+        <td><input type="checkbox" id="eAdmin" ${u.isAdmin ? "checked" : ""} ${u.id === me.id ? "disabled" : ""}></td>
+        <td>${u.isActive ? "Aktif" : "Pasif"}</td><td class="hide-s">${when(u.lastLoginAt)}</td>
+        <td class="act"><button data-do="save" class="main">Kaydet</button><button data-do="cancel">İptal</button></td>
+      </tr>`;
+
+  $("list").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-do]");
+    if (!b) return;
+    const id = Number(b.closest("tr").dataset.id), u = users.find((x) => x.id === id);
+    try {
+      if (b.dataset.do === "edit") { editing = id; render(); $("eName").focus(); return; }
+      if (b.dataset.do === "cancel") { editing = null; render(); return; }
+      if (b.dataset.do === "save") {
+        const r = await api(`api/admin/users/${id}`, { displayName: $("eName").value.trim(), email: $("eMail").value.trim(), isAdmin: $("eAdmin").checked });
+        Object.assign(u, r.user); editing = null;
+        msg(tx("{name} güncellendi.", { name: esc(u.username) }), "ok");
+      } else if (b.dataset.do === "toggle") {
+        const r = await api(`api/admin/users/${id}`, { isActive: !u.isActive });
+        Object.assign(u, r.user);
+        msg(tx(u.isActive ? "{name} aktif yapıldı." : "{name} pasif yapıldı.", { name: esc(u.username) }), "ok");
+      } else if (b.dataset.do === "reset") {
+        if (!confirm(tx("{name} için yeni bir parola üretilip {email} adresine gönderilecek. Devam edilsin mi?", { name: u.username, email: u.email || tx("(e-posta adresi yok)") }))) return;
+        b.disabled = true;
+        credentialsMessage(await api(`api/admin/users/${id}/password`, {}), tx("{name}: parola yenilendi", { name: u.username }));
+      }
+    } catch (err) { msg(tx("Yapılamadı: ") + esc(err.message), "bad"); }
+    render();
+  });
+
+  $("newForm").onsubmit = async (e) => {
+    e.preventDefault();
+    $("nMake").disabled = true;
+    msg(tx("Kaydediliyor..."));
+    try {
+      const r = await api("api/admin/users", { username: $("nUser").value.trim(), displayName: $("nName").value.trim(), email: $("nMail").value.trim(),
+                                              isAdmin: $("nAdmin").checked, password: $("nPass").value });
+      users.push(r.user); users.sort((a, b) => a.username.localeCompare(b.username, "tr")); render();
+      credentialsMessage(r, tx("{name} oluşturuldu", { name: r.user.username }));
+      $("newForm").reset();
+    } catch (err) { msg(tx("Oluşturulamadı: ") + esc(err.message), "bad"); }
+    $("nMake").disabled = false;
+  };
+  $("logout").onclick = async () => {
+    await fetch("api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    location.replace("login");
+  };
+
+  (async () => {
+    try {
+      me = await api("api/me");
+      if (!me.isAdmin) { location.replace("./"); return; }
+      $("who").textContent = me.displayName || me.username;
+      await load();
+      me.id = (users.find((u) => u.username === me.username) || {}).id;
+      render();
+    } catch (err) { msg(tx("Yüklenemedi: ") + esc(err.message), "bad"); }
+  })();
+</script>
+</body>
+</html>

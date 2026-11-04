@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XKT görüntüleyici · Kurulum</title>
+<style>
+  :root { --bg: #202830; --panel: #ffffff; --ink: #222; --accent: #1f5f8b; --muted: #777; --line: #e3e3e3; --bad: #d9534f; --ok: #2e8b57; }
+  @media (prefers-color-scheme: dark) { :root { --panel: #2b343d; --ink: #e8edf1; --muted: #9aa7b2; --line: #3a4651; --accent: #5aa9dd; --ok: #6fcf97; } }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); font: 13px/1.4 "Segoe UI", sans-serif; color: var(--ink); }
+  body { padding: 16px; box-sizing: border-box; }
+  .box { background: var(--panel); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.35); padding: 12px 14px; margin: 0 auto 14px; max-width: 720px; }
+  h1 { margin: 0 0 4px; font-size: 16px; color: var(--accent); }
+  h2 { margin: 0 0 8px; font-size: 14px; color: var(--accent); }
+  h2 .n { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; text-align: center; line-height: 20px; font-size: 12px; margin-right: 6px; }
+  p { margin: 4px 0; }
+  .note { color: var(--muted); }
+  button, input, select { font: 13px "Segoe UI", sans-serif; }
+  button { padding: 4px 10px; cursor: pointer; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink); }
+  button:hover { background: rgba(127, 180, 238, .25); }
+  button.main { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .6; cursor: default; }
+  input[type=text], input[type=email], input[type=password], input[type=number], select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: transparent;
+                                                                                 color: var(--ink); box-sizing: border-box; width: 100%; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; align-items: end; }
+  .form label { display: block; color: var(--muted); margin-bottom: 2px; }
+  .form .wide { grid-column: 1 / -1; }
+  .form .chk { display: flex; align-items: center; gap: 6px; padding-bottom: 5px; }
+  .bar { margin-top: 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .msg { min-height: 18px; }
+  .msg.bad { color: var(--bad); }
+  .msg.ok { color: var(--ok); }
+  .box.done h2::after { content: " ✓"; color: var(--ok); }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>XKT görüntüleyici kurulumu</h1>
+  <p class="note">Bu sunucu henüz kurulmadı. Veritabanı bağlantısı, isteğe bağlı e-posta ayarları ve ilk yönetici hesabı burada
+    tanımlanır; ayarlar sunucunun yanındaki <code>.env</code> dosyasına yazılır ve tablolar oluşturulur. Kurulum bitince
+    bu sayfa kapanır ve giriş sayfası açılır.</p>
+</div>
+
+<div class="box" id="dbBox">
+  <h2><span class="n">1</span>Veritabanı (PostgreSQL)</h2>
+  <div class="form">
+    <div><label for="dbHost">Sunucu</label><input id="dbHost" type="text" value="127.0.0.1"></div>
+    <div><label for="dbPort">Port</label><input id="dbPort" type="number" value="5432" min="1" max="65535"></div>
+    <div><label for="dbSsl">SSL</label><select id="dbSsl">
+      <option value="disable">Kapalı</option>
+      <option value="no-verify">Açık (sertifika doğrulanmaz)</option>
+      <option value="require">Açık (sertifika doğrulanır)</option></select></div>
+    <div><label for="dbName">Veritabanı adı</label><input id="dbName" type="text" placeholder="httpdjcp1_xkt"></div>
+    <div><label for="dbUser">Kullanıcı</label><input id="dbUser" type="text" placeholder="httpdjcp1_xkt"></div>
+    <div><label for="dbPass">Parola</label><input id="dbPass" type="password" autocomplete="off"></div>
+  </div>
+  <p class="note">Sunucu alanına bir soket klasörü de yazılabilir (ör. <code>/var/run/postgresql</code> veya <code>/tmp</code>): cPanel gibi
+    panellerde PostgreSQL çoğu zaman yalnız bu yerel bağlantıya izin verir. Ad ve kullanıcıyı panelin PostgreSQL sayfasındaki haliyle
+    (ön ekiyle) yazın.</p>
+  <div class="bar"><button id="dbTest">Bağlantıyı sına</button><span class="msg" id="dbMsg"></span></div>
+</div>
+
+<div class="box" id="mailBox">
+  <h2><span class="n">2</span>E-posta (isteğe bağlı)</h2>
+  <p class="note">Yönetici bir kullanıcı açtığında ya da parolasını yenilediğinde kullanıcı adı ve parola bu SMTP hesabıyla gönderilir.
+    Boş bırakılırsa parola yöneticiye ekranda gösterilir.</p>
+  <div class="form">
+    <div><label for="smtpHost">SMTP sunucusu</label><input id="smtpHost" type="text" placeholder="mail.alanadiniz.com"></div>
+    <div><label for="smtpPort">Port</label><input id="smtpPort" type="number" value="587" min="1" max="65535"></div>
+    <div class="chk"><input id="smtpSecure" type="checkbox"><label for="smtpSecure" style="margin:0">SSL/TLS (465)</label></div>
+    <div><label for="smtpUser">Kullanıcı</label><input id="smtpUser" type="text" autocomplete="off"></div>
+    <div><label for="smtpPass">Parola</label><input id="smtpPass" type="password" autocomplete="off"></div>
+    <div class="wide"><label for="smtpFrom">Gönderen</label><input id="smtpFrom" type="text" placeholder="XKT görüntüleyici <noreply@alanadiniz.com>"></div>
+    <div class="wide"><label for="smtpTo">Deneme e-postası gönderilecek adres</label><input id="smtpTo" type="email"></div>
+  </div>
+  <div class="bar"><button id="mailTest">Deneme e-postası gönder</button><span class="msg" id="mailMsg"></span></div>
+</div>
+
+<div class="box" id="adminBox">
+  <h2><span class="n">3</span>İlk yönetici</h2>
+  <div class="form">
+    <div><label for="adUser">Kullanıcı adı</label><input id="adUser" type="text" value="admin" pattern="[A-Za-z0-9._\-]{3,64}"></div>
+    <div><label for="adName">Ad</label><input id="adName" type="text" maxlength="120"></div>
+    <div><label for="adMail">E-posta</label><input id="adMail" type="email" maxlength="255"></div>
+    <div><label for="adPass">Parola</label><input id="adPass" type="password" minlength="6" autocomplete="new-password"></div>
+    <div><label for="adPass2">Parola (tekrar)</label><input id="adPass2" type="password" autocomplete="new-password"></div>
+  </div>
+  <div class="bar"><button class="main" id="install">Kur</button><span class="msg" id="installMsg"></span></div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const say = (id, text, kind = "") => { $(id).className = "msg " + kind; $(id).textContent = text; };
+  async function post(url, body) {
+    const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    return data;
+  }
+  const dbSettings = () => ({ host: $("dbHost").value.trim(), port: Number($("dbPort").value), ssl: $("dbSsl").value, database: $("dbName").value.trim(),
+                              user: $("dbUser").value.trim(), password: $("dbPass").value });
+  /** What to try next for the usual connection refusals (pg_hba.conf is the PostgreSQL server's access list). */
+  function dbAdvice(message) {
+    if (/pg_hba\.conf/.test(message)) {
+      return /SSL off/.test(message) && $("dbSsl").value === "disable"
+        ? " PostgreSQL bu bağlantıya izin vermiyor: önce SSL'i 'Açık (sertifika doğrulanmaz)' yapıp yeniden deneyin; olmazsa Sunucu alanına soket klasörünü (/var/run/postgresql) yazın. İkisi de olmazsa sunucu yöneticisinin pg_hba.conf dosyasına bu kullanıcı için bir 'host ... 127.0.0.1/32 ... scram-sha-256' satırı eklemesi gerekir."
+        : " PostgreSQL bu bağlantıya izin vermiyor: Sunucu alanına soket klasörünü (/var/run/postgresql) yazmayı deneyin ya da sunucu yöneticisinden pg_hba.conf dosyasına bu kullanıcı ve veritabanı için izin eklemesini isteyin.";
+    }
+    if (/password authentication failed/.test(message)) return " Kullanıcı adı veya parola yanlış; panelde kullanıcının bu veritabanına atanmış olduğunu da kontrol edin.";
+    if (/database .* does not exist/.test(message)) return " Veritabanı adı panelde göründüğü gibi (ön ekiyle) yazılmalı.";
+    if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT/.test(message)) return " Bu adres ve portta PostgreSQL yanıt vermiyor; adresi, portu ve güvenlik duvarını kontrol edin.";
+    return "";
+  }
+  const mailSettings = () => ({ host: $("smtpHost").value.trim(), port: Number($("smtpPort").value), secure: $("smtpSecure").checked,
+                                user: $("smtpUser").value.trim(), pass: $("smtpPass").value, from: $("smtpFrom").value.trim() });
+  $("smtpSecure").onchange = () => { if ($("smtpPort").value === "587" && $("smtpSecure").checked) $("smtpPort").value = "465";
+                                     else if ($("smtpPort").value === "465" && !$("smtpSecure").checked) $("smtpPort").value = "587"; };
+
+  $("dbTest").onclick = async () => {
+    say("dbMsg", "Bağlanıyor...");
+    $("dbBox").classList.remove("done");
+    try {
+      const r = await post("api/install/db", dbSettings());
+      say("dbMsg", `Bağlandı: ${r.version}. ${r.hasUsers ? `Tablolar var (${r.userCount} kullanıcı).` : "Tablolar kurulumda oluşturulacak."}`, "ok");
+      $("dbBox").classList.add("done");
+    } catch (e) { say("dbMsg", "Bağlanamadı: " + e.message + "." + dbAdvice(e.message), "bad"); }
+  };
+  /** What to try next for the usual SMTP refusals. */
+  function mailAdvice(message) {
+    const m = mailSettings();
+    if (/\b550\b.*spam/i.test(message) || /spam/i.test(message)) {
+      const hints = [];
+      if (!m.user) hints.push("SMTP kullanıcı adı ve parolasını doldurun (panelde açılmış gerçek bir posta kutusu, ör. noreply@alanadiniz.com): kimlik doğrulamasız gönderimi sunucu spam sayar");
+      if (m.from && m.user && !m.from.toLowerCase().includes(m.user.toLowerCase())) hints.push(`Gönderen adresini SMTP kullanıcısıyla aynı yapın (${m.user}); farklı bir gönderen adı sahte kabul edilir`);
+      if (!hints.length) hints.push("Gönderen adresi SMTP kullanıcısının kendi posta kutusu olmalı; deneme için önce aynı alan adındaki bir adrese gönderin; sürerse hosting'in giden spam filtresine (Exim/SpamAssassin) bu posta kutusu için izin istenmeli");
+      return " Sunucunun giden spam filtresi iletiyi reddetti. " + hints.join(". ") + ".";
+    }
+    if (/\b53[05]\b|auth/i.test(message)) return " Kimlik doğrulama başarısız: SMTP kullanıcı adı (tam e-posta adresi) ve parolayı kontrol edin.";
+    if (/certificate|self.signed|hostname|altnames/i.test(message)) return " Sertifika uyuşmuyor: SMTP sunucusu olarak panelin verdiği sunucu adını (ör. server.hosting.com) yazın ya da 587 portunu SSL kapalı deneyin.";
+    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET/.test(message)) return " Bu adres ve portta SMTP yanıt vermiyor: 465 (SSL/TLS açık) veya 587 (kapalı) deneyin; güvenlik duvarını kontrol edin.";
+    return "";
+  }
+  $("mailTest").onclick = async () => {
+    say("mailMsg", "Gönderiliyor...");
+    $("mailBox").classList.remove("done");
+    try {
+      await post("api/install/mail", { ...mailSettings(), to: $("smtpTo").value.trim() });
+      say("mailMsg", "Deneme e-postası gönderildi; gelen kutusunu (ve gereksiz klasörünü) kontrol edin.", "ok");
+      $("mailBox").classList.add("done");
+    } catch (e) { say("mailMsg", "Gönderilemedi: " + e.message + "." + mailAdvice(e.message), "bad"); }
+  };
+  $("install").onclick = async () => {
+    const admin = { username: $("adUser").value.trim(), displayName: $("adName").value.trim(), email: $("adMail").value.trim(), password: $("adPass").value };
+    if (!/^[A-Za-z0-9._-]{3,64}$/.test(admin.username)) return say("installMsg", "Yönetici kullanıcı adı: 3-64 harf, rakam, nokta, alt çizgi veya tire.", "bad");
+    if (admin.password.length < 6) return say("installMsg", "Yönetici parolası en az 6 karakter olmalı.", "bad");
+    if (admin.password !== $("adPass2").value) return say("installMsg", "Parolalar aynı değil.", "bad");
+    $("install").disabled = true;
+    say("installMsg", "Kuruluyor...");
+    try {
+      const r = await post("api/install", { db: dbSettings(), mail: mailSettings(), admin });
+      say("installMsg", `Kurulum tamamlandı (${r.applied.length} şema dosyası uygulandı). Giriş sayfasına geçiliyor...`, "ok");
+      setTimeout(() => location.replace("login"), 1200);
+    } catch (e) { say("installMsg", "Kurulamadı: " + e.message, "bad"); $("install").disabled = false; }
+  };
+</script>
+</body>
+</html>

@@ -1,0 +1,2477 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-Tech Model View</title>
+<style>
+  :root { --bg: #202830; --panel: #ffffff; --ink: #222; --accent: #1f5f8b; --muted: #777; --line: #e3e3e3; }
+  @media (prefers-color-scheme: dark) { :root { --panel: #2b343d; --ink: #e8edf1; --muted: #9aa7b2; --line: #3a4651; --accent: #5aa9dd; } }
+  html, body { margin: 0; height: 100%; width: 100%; background: var(--bg); overflow: hidden; font: 13px/1.4 "Segoe UI", sans-serif; color: var(--ink); }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #view.crosshair { cursor: crosshair; }
+  #zoomRect { position: fixed; z-index: 20; pointer-events: none; border: 1.5px dashed #ffd400; background: rgba(255, 212, 0, .08); }
+  #zoomRect[hidden] { display: none; }
+  .sk-fading-circle { display: none !important; }        /* xeokit's own spinner: the ring below shows the progress */
+  #loadBox { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 25; pointer-events: none;
+             display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #loadBox[hidden] { display: none; }
+  #loadBox .ring { position: relative; width: 96px; height: 96px; }
+  #loadBox svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  #loadBox circle { fill: none; stroke-width: 3; }
+  #loadBox .track { stroke: rgba(255, 255, 255, .15); }
+  #loadBox .arc { stroke: #5aa9dd; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; transition: stroke-dashoffset .2s; }
+  #loadBox .ring::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; border: 2px solid transparent;
+                          border-top-color: rgba(90, 169, 221, .55); animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loadPct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #e8edf1;
+             font: 600 18px "Segoe UI", sans-serif; }
+  #loadEta { color: #9fd0f0; font: 600 13px "Segoe UI", sans-serif; font-variant-numeric: tabular-nums;
+             background: rgba(24, 26, 38, .85); border-radius: 4px; padding: 2px 10px; }
+  #loadText { color: #e8edf1; background: rgba(24, 26, 38, .85); border-radius: 4px; padding: 3px 10px; font-size: 12px;
+              max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #navcube { position: absolute; right: 10px; bottom: 64px; width: 130px; height: 130px; z-index: 5; }
+  .box { position: absolute; background: var(--panel); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.35); display: flex; flex-direction: column; z-index: 10; }
+  .box h1 { margin: 0; padding: 8px 10px; font-size: 14px; background: var(--accent); color: #fff; border-radius: 6px 6px 0 0; }
+  .box h1 .x { float: right; background: none; border: 0; color: #fff; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+  .box .body { padding: 6px 10px 8px; overflow: auto; }
+  #left { left: 10px; top: 10px; width: 330px; max-height: calc(100% - 80px); }
+  #right { right: 10px; top: 10px; width: 340px; max-height: calc(100% - 220px); }
+  .box[hidden] { display: none; }
+  #bar { left: 50%; transform: translateX(-50%); bottom: 10px; padding: 5px 8px; flex-direction: row; gap: 4px; align-items: center;
+         flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 20px); box-sizing: border-box; }
+  #bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 3px; }
+  #bar button { width: 32px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+                background: transparent; color: var(--ink); border: 1px solid transparent; border-radius: 5px; }
+  #bar button:hover { background: rgba(127, 180, 238, .25); border-color: var(--line); }
+  #bar button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #bar button[hidden], #bar .sep[hidden] { display: none; }
+  #btnTip { position: fixed; z-index: 50; pointer-events: none; background: rgba(24,26,38,.96); color: #e8edf1; border-radius: 4px;
+            padding: 3px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  #btnTip[hidden] { display: none; }
+  button, input, select { font: 12px "Segoe UI", sans-serif; }
+  button { padding: 3px 8px; cursor: pointer; }
+  input[type=search] { width: 100%; box-sizing: border-box; padding: 4px 6px; }
+  .sub { margin: 8px 0 3px; font-weight: 600; color: var(--accent); }
+  .hint { color: var(--muted); }
+  #status { margin-bottom: 2px; }
+  #mode { position: absolute; left: 50%; transform: translateX(-50%); bottom: 58px; z-index: 10; background: rgba(24,26,38,.9); color: #fff;
+          padding: 4px 10px; border-radius: 4px; font-size: 12px; }
+  #mode[hidden] { display: none; }
+  h2 { font-size: 13px; margin: 8px 0 2px; color: var(--accent); }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 2px 6px; border-top: 1px solid var(--line); vertical-align: top; word-break: break-word; }
+  td:first-child { color: var(--accent); white-space: nowrap; width: 42%; }
+  .res { padding: 2px 4px; cursor: pointer; border-top: 1px solid var(--line); }
+  .res:hover { background: rgba(255, 200, 60, .25); }
+  #tree { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; margin-bottom: 4px; }
+  #tree details { margin-left: 10px; }
+  #tree > details { margin-left: 0; }
+  #tree summary { cursor: pointer; white-space: nowrap; }
+  #tree .item { margin-left: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tree label { cursor: pointer; }
+  #tree .n { color: var(--muted); font-size: 11px; }
+  #tree .cut { float: right; margin-left: 4px; padding: 0 2px; border: 0; background: none; color: var(--muted); cursor: pointer;
+               line-height: 0; }
+  #tree .cut:hover { color: var(--accent); }
+  #tree .cut::before { content: ""; display: inline-block; width: 15px; height: 15px; background: currentColor;
+                       -webkit-mask: var(--cut-icon) center / contain no-repeat; mask: var(--cut-icon) center / contain no-repeat; }
+  #files[hidden] { display: none; }
+  #mtree { max-height: 36vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
+  #mtree details { margin-left: 12px; }
+  #mtree > details { margin-left: 0; }
+  #mtree summary { white-space: nowrap; cursor: pointer; }
+  #mtree .leaf { margin-left: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #mtree .name { cursor: pointer; }
+  #mtree .name:hover { text-decoration: underline; }
+  #mtree .n { color: var(--muted); font-size: 11px; }
+  #mtree .clr { float: right; margin-left: 6px; display: inline-flex; align-items: center; gap: 1px; }
+  #mtree .sw { width: 16px; height: 13px; padding: 0; border: 1px solid var(--muted); border-radius: 3px; cursor: pointer;
+               background: conic-gradient(#e74c3c, #f1c40f, #2ecc71, #3498db, #9b59b6, #e74c3c); opacity: .45; }
+  #mtree .sw.set { opacity: 1; }
+  #mtree .sw:hover { opacity: 1; outline: 1px solid var(--accent); }
+  #mtree .swx { padding: 0 3px; font-size: 12px; line-height: 12px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+  #mtree .swx:hover { color: var(--ink); }
+  #colorPop { position: fixed; z-index: 45; width: 340px; background: var(--panel); color: var(--ink); border-radius: 6px;
+              box-shadow: 0 4px 16px rgba(0,0,0,.5); padding: 8px 10px; }
+  #colorPop[hidden] { display: none; }
+  #colorPop .cp-head { display: flex; align-items: center; margin-bottom: 4px; }
+  #colorPop .cp-head b { flex: 1; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #colorPop .x { background: none; border: 0; color: var(--ink); font-size: 16px; cursor: pointer; }
+  #colorPop .cp-row { display: flex; gap: 6px; align-items: center; padding: 3px 0; }
+  #colorPop .cp-l { width: 82px; flex: none; color: var(--muted); }
+  #colorPop select, #colorPop input[type=text] { flex: 1; min-width: 0; }
+  #colorPop input[type=color] { width: 44px; height: 24px; padding: 0 2px; flex: none; }
+  /* hover information (same as the iModel viewer) */
+  #hoverTip { position: fixed; z-index: 30; pointer-events: none; background: rgba(24,26,38,.96); color: #e8edf1; border: 1px solid #3a4151;
+              border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.5); padding: 6px 8px; max-width: 460px; font: 12px/1.45 "Segoe UI", sans-serif; }
+  #hoverTip[hidden], #hoverDialog[hidden], #xlsDlg[hidden] { display: none; }
+  #hoverTip table { border-collapse: collapse; width: auto; }
+  #hoverTip td { padding: 1px 8px 1px 0; border: 0; vertical-align: top; word-break: break-word; }
+  #hoverTip td:first-child { color: #9aa7c0; white-space: nowrap; width: auto; }
+  #hoverDialog, #xlsDlg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  .hd-box { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 12px 14px; width: min(820px, 94vw); max-height: 90vh; overflow: auto;
+            box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  .hd-box h2 { margin: 0 0 8px; font-size: 15px; color: var(--accent); }
+  .hd-cols { display: grid; grid-template-columns: 1fr 1.3fr; gap: 12px; margin-top: 8px; }
+  .hd-list { max-height: 44vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; margin-top: 3px; }
+  .hd-key { cursor: pointer; padding: 1px 3px; }
+  .hd-key:hover { background: rgba(255, 200, 60, .25); }
+  .hd-field { display: flex; align-items: center; gap: 4px; padding: 2px 0; border-top: 1px solid var(--line); }
+  .hd-field .hd-label { flex: 1; min-width: 0; }
+  .hd-field .hint { width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  .hd-bar { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  @media (max-width: 640px) { .hd-cols { grid-template-columns: 1fr; } }
+  #groupDlg, #bgDlg, #updDlg, #shareDlg, #accDlg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  #groupDlg[hidden], #bgDlg[hidden], #updDlg[hidden], #shareDlg[hidden], #accDlg[hidden] { display: none; }
+  #updBox table { border-collapse: collapse; width: 100%; }
+  #updBox td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
+  #updBox td.w { width: 45%; }
+  #updBox input[type=text], #updBox select { width: 100%; box-sizing: border-box; }
+  #updBox .upd-list { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
+  #updBox .upd-report { margin: 6px 0; font-size: 12px; }
+  #updBox .upd-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  #groupDlg .dlg, #bgDlg .dlg, #shareDlg .dlg, #accDlg .dlg { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 12px 14px; width: min(560px, 94vw);
+                   max-height: 90vh; overflow: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  #groupDlg h2, #bgDlg h2, #shareDlg h2, #accDlg h2 { margin: 0 0 6px; font-size: 15px; }
+  #groupDlg .lvl { display: flex; gap: 4px; align-items: center; padding: 3px 0; border-top: 1px solid var(--line); }
+  #groupDlg .lvl b { width: 22px; color: var(--muted); }
+  #groupDlg .lvl select { flex: 1; min-width: 0; }
+  #groupDlg .bar, #bgDlg .bar, #shareDlg .bar, #accDlg .bar { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  #groupDlg .bar .right, #bgDlg .bar .right, #shareDlg .bar .right, #accDlg .bar .right { margin-left: auto; }
+  #bgDlg .dlg { width: min(380px, 94vw); }
+  #shareDlg .dlg { width: min(460px, 94vw); }
+  #accDlg .dlg { width: min(400px, 94vw); }
+  #accDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  #accDlg .row > span { width: 120px; flex: none; color: var(--muted); }
+  #accDlg .row input { flex: 1; min-width: 0; padding: 4px 6px; }
+  .box h1 .x svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; vertical-align: -2px; }
+  #shareDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  #shareDlg .row > span { width: 64px; flex: none; color: var(--muted); }
+  #shareDlg .row input[type=text] { flex: 1; min-width: 0; padding: 4px 6px; }
+  #shareDlg .row[hidden] { display: none; }
+  #bgDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+  #bgDlg .row[hidden] { display: none; }
+  #bgDlg .row > span { flex: 1; }
+  #bgDlg input[type=color] { width: 54px; height: 26px; padding: 0 2px; }
+  #bgPreview { height: 54px; border-radius: 4px; border: 1px solid var(--line); margin-top: 6px; }
+  #menu { position: absolute; z-index: 30; background: var(--panel); color: var(--ink); border-radius: 5px; box-shadow: 0 3px 12px rgba(0,0,0,.45);
+          padding: 3px 0; min-width: 190px; }
+  #menu[hidden] { display: none; }
+  #menu div { padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+  #menu div:hover { background: var(--accent); color: #fff; }
+  #menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
+</style>
+<script src="i18n.js"></script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<canvas id="navcube"></canvas>
+<div id="left" class="box">
+  <h1>K-Tech Model View <button class="x" id="closeLeft" title="Gizle">×</button><button class="x" id="account" title="Hesabım: ad, e-posta ve parola" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button></h1>
+  <div class="body">
+    <div id="status" class="hint">Yükleniyor...</div>
+    <div id="files" hidden>
+      <div class="sub">Dosyalar <span class="hint">(klasör ve alt klasörler)</span></div>
+      <div id="tree"></div>
+      <div id="selInfo" class="hint"></div>
+      <button id="loadSel">Seçilenleri yükle</button> <button id="allSel">Tümünü seç</button> <button id="clearSel">Temizle</button>
+    </div>
+    <div class="sub">Model ağacı <button id="groupCfg" title="Ağacın kırılım düzeylerini seçin">⚙ Gruplama</button></div>
+    <div id="groupInfo" class="hint"></div>
+    <div id="mtree" class="hint">Model yüklenince burada görünür.</div>
+    <div style="margin-top:4px">
+      <button id="mtAll" title="Ağaçtaki tüm bileşenleri işaretle (hepsi görünür)">Tümünü seç</button>
+      <button id="mtNone" title="Tüm işaretleri kaldır (hepsi gizlenir); sonra istediğiniz grupları işaretleyin">Temizle</button>
+      <button id="mtColors" title="Gruplara verilen tüm renkleri kaldır">Renkleri sıfırla</button>
+    </div>
+    <div class="sub">Ara <span class="hint">(ad, tür veya herhangi bir öznitelik değeri)</span></div>
+    <input id="search" type="search" placeholder="ör. 8EF73547 veya FLANGE">
+    <div id="results"></div>
+    <div class="sub">Kısayollar</div>
+    <div class="hint">Ctrl+tık: çoklu seçim · Sağ tık: menü · H: gizle · I: ayır · X: diğerlerini saydam yap ·
+      F: seçime git · Esc: ölçüm / zoom modundan çık</div>
+  </div>
+</div>
+<div id="right" class="box">
+  <h1>Öznitelikler <button class="x" id="closeRight" title="Gizle">×</button><button class="x" id="propsCfg" title="Öznitelik paneli ayarları: gösterilecek alanlar ve sıraları">⚙</button></h1>
+  <div class="body"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
+</div>
+<div id="mode" hidden></div>
+<div id="bar" class="box">
+  <button id="btnLeft" class="on" data-icon="panelLeft" title="Sol panel: dosyalar, model ağacı, arama"></button>
+  <button id="btnRight" class="on" data-icon="panelRight" title="Öznitelikler paneli"></button>
+  <button id="fit" data-icon="fit" title="Modele git: tüm görünen modeli göster"></button>
+  <button id="fitSel" data-icon="focus" title="Seçime git (F)"></button>
+  <button id="mZoom" data-icon="zoomBox" title="Pencere zoom (Z): yakınlaştırılacak bölgeyi fareyle çerçeveleyin"></button>
+  <span class="sep"></span>
+  <button id="hide" data-icon="eyeOff" title="Gizle (H): seçili elemanları gizle"></button>
+  <button id="isolate" data-icon="isolate" title="Ayır (I): yalnız seçili elemanları göster"></button>
+  <button id="xray" data-icon="xray" title="Diğerlerini saydam yap (X)"></button>
+  <input id="xrayAlpha" type="range" min="0.02" max="0.6" step="0.02" value="0.12" title="Saydamlık düzeyi" style="width:64px">
+  <button id="showAll" data-icon="eye" title="Hepsini göster: gizlenenleri geri getir, saydamlığı kaldır"></button>
+  <span class="sep"></span>
+  <button id="mDist" data-icon="ruler" title="Mesafe ölç: iki nokta (köşe / kenara yakalar)"></button>
+  <button id="mAngle" data-icon="angle" title="Açı ölç: üç nokta"></button>
+  <button id="clearMeasure" data-icon="rulerX" title="Ölçüleri sil"></button>
+  <span class="sep"></span>
+  <button id="secBox" data-icon="cutBox" title="Seçime göre kesit kutusu: seçili bileşenlerin uzunluğu, genişliği ve yüksekliği kadar alan kalır"></button>
+  <button id="secClear" data-icon="scissorsX" title="Kesitleri kaldır"></button>
+  <span class="sep"></span>
+  <button id="ortho" data-icon="ortho" title="Ortografik / perspektif kamera"></button>
+  <button id="edges" data-icon="edges" title="Kenar çizgileri"></button>
+  <span class="sep"></span>
+  <button id="hoverOn" class="on" data-icon="info" title="Fare üstü bilgi: bileşenin üzerine gelince göster"></button>
+  <button id="hoverCfg" data-icon="sliders" title="Fare üstü bilgi ayarları"></button>
+  <button id="shot" data-icon="camera" title="Ekran görüntüsü: PNG indir"></button>
+  <span class="sep"></span>
+  <button id="attrUpd" data-icon="table" title="Excel'den öznitelik ekle: modeldekilerden ayrı, geçici öznitelikler"></button>
+  <button id="viewCfg" data-icon="gear" title="Ayarlar: arka plan rengi"></button>
+  <span class="sep" id="shareSep" hidden></span>
+  <button id="share" data-icon="share" title="Paylaş: bu görünümün bağlantısını oluştur (dosyalar, gruplama, renkler, gizlenenler, kamera)" hidden></button>
+  <button id="logout" data-icon="logout" title="Çıkış" hidden></button>
+</div>
+<div id="btnTip" hidden></div>
+<div id="menu" hidden></div>
+<div id="loadBox" hidden>
+  <div class="ring">
+    <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.9155" class="track"/><circle id="loadArc" cx="18" cy="18" r="15.9155" class="arc" pathLength="100"/></svg>
+    <span id="loadPct">0%</span>
+  </div>
+  <div id="loadText"></div>
+  <div id="loadEta"></div>
+</div>
+<div id="groupDlg" hidden>
+  <div class="dlg">
+    <h2>Model ağacı gruplaması</h2>
+    <div class="hint">Ağaç bu düzeylerle yukarıdan aşağı kırılır; en altta bileşenler listelenir. Seçenekler yüklü
+      dosyalardaki özniteliklerden gelir ("Hat ·" ile başlayanlar boru hattı öznitelikleridir) ve Excel'den eklenen
+      geçici özniteliklerden (Excel'de satırı olmayan bileşenler "(Excel'de yok)" grubunda).</div>
+    <div id="levels"></div>
+    <div class="bar">
+      <button id="lvlAdd">+ Düzey ekle</button>
+      <button id="lvlDefault" title="Dosya → Hat → PCF türü">Varsayılan</button>
+      <span class="right"></span>
+      <button id="lvlCancel">İptal</button>
+      <button id="lvlApply"><b>Uygula</b></button>
+    </div>
+  </div>
+</div>
+<div id="colorPop" hidden></div>
+<div id="updDlg" hidden><div class="hd-box" id="updBox"></div></div>
+<div id="bgDlg" hidden>
+  <div class="dlg">
+    <h2>Ayarlar</h2>
+    <div class="row"><span>Arka plan</span>
+      <select id="bgMode"><option value="single">Tek renk (Single color)</option><option value="gradient">Gradyan (Gradient)</option></select></div>
+    <div class="row" id="bgSingle"><span>Renk</span><input type="color" id="bgColor"></div>
+    <div class="row" id="bgTopRow"><span>Ufuk çizgisi üst rengi</span><input type="color" id="bgTop"></div>
+    <div class="row" id="bgBottomRow"><span>Ufuk çizgisi alt rengi</span><input type="color" id="bgBottom"></div>
+    <div id="bgPreview"></div>
+    <div class="bar">
+      <button id="bgDefault">Varsayılan</button>
+      <span class="right"></span>
+      <button id="bgCancel">İptal</button>
+      <button id="bgApply"><b>Uygula</b></button>
+    </div>
+  </div>
+</div>
+<div id="accDlg" hidden>
+  <div class="dlg">
+    <h2>Hesabım</h2>
+    <div class="row"><span>Kullanıcı adı</span><input type="text" id="accUser" readonly></div>
+    <div class="row"><span>Ad</span><input type="text" id="accName" maxlength="120"></div>
+    <div class="row"><span>E-posta</span><input type="email" id="accMail" maxlength="255"></div>
+    <div class="hint" style="margin-top:8px">Parolayı değiştirmek için üç alanı da doldurun; değiştirmeyecekseniz boş bırakın.</div>
+    <div class="row"><span>Yeni parola</span><input type="password" id="accNew" minlength="6" maxlength="200" autocomplete="new-password"></div>
+    <div class="row"><span>Yeni parola (tekrar)</span><input type="password" id="accNew2" autocomplete="new-password"></div>
+    <div class="row"><span>Mevcut parola</span><input type="password" id="accOld" autocomplete="current-password"></div>
+    <div id="accMsg" class="hint"></div>
+    <div class="bar">
+      <span class="right"></span>
+      <button id="accCancel">İptal</button>
+      <button id="accSave"><b>Kaydet</b></button>
+    </div>
+  </div>
+</div>
+<div id="shareDlg" hidden>
+  <div class="dlg">
+    <h2>Paylaş</h2>
+    <div class="hint">Yüklü dosyalar, model ağacı gruplaması, grup renkleri, gizlenen bileşenler, seçim ve kamera bir bağlantıda
+      saklanır. Bağlantıyı e-posta ya da mesajla gönderin: açan kullanıcı giriş yaptıktan sonra bu görünümü görür.</div>
+    <div class="row"><span>Ad</span><input type="text" id="shareName" maxlength="120" placeholder="ör. G0-D18 hat renkleri"></div>
+    <div class="row" id="shareLinkRow" hidden><span>Bağlantı</span><input type="text" id="shareLink" readonly><button id="shareCopy">Kopyala</button></div>
+    <div id="shareMsg" class="hint"></div>
+    <div class="bar">
+      <span class="right"></span>
+      <button id="shareClose">Kapat</button>
+      <button id="shareMake"><b>Bağlantı oluştur</b></button>
+    </div>
+  </div>
+</div>
+<script type="module">
+const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
+XKT.applyI18n();
+if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) for (const node of m.addedNodes) if (node.nodeType === 1) XKT.applyI18n(node); })
+  .observe(document.body, { childList: true, subtree: true });
+// Where the files come from: ?s=<id> (session of the local viewer server), else api/tree (the XKT viewer
+// server: a folder tree to pick files from), else models.json next to the page (the same tree written by the
+// self-hosting package for a plain web server without Node.js, or a list { xkts: [...] }), else ?file=<url>.xkt.
+// The server addresses are relative, so the viewer also works under a path behind a proxy (https://host/model/).
+// xeokit-sdk (AGPL-3.0): the bundled copy in lib/xeokit when it exists (lib), otherwise the pinned CDN version.
+const q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+// toolbar: icon buttons; the label (title) is shown next to the mouse at once instead of the slow browser tooltip
+const ICONS = {
+  panelLeft: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M5 8h2M5 11h2"/>',
+  panelRight: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/><path d="M17 8h2M17 11h2"/>',
+  fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
+  focus: '<circle cx="12" cy="12" r="3.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+  zoomBox: '<rect x="2.5" y="2.5" width="12" height="12" rx="1" stroke-dasharray="2.5 2"/><circle cx="14" cy="14" r="4.5"/><path d="M17.3 17.3L21.5 21.5M12 14h4M14 12v4"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3.2 4.3M6.6 6.6C4.3 8 2.7 10.1 2 12c1 2.5 5 7 10 7a9.8 9.8 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  eye: '<path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7S3 14.5 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  isolate: '<rect x="2.5" y="2.5" width="19" height="19" rx="2" stroke-dasharray="3 3"/><path d="M12 6.5l5 2.8v5.4L12 17.5l-5-2.8V9.3z"/><path d="M12 12l5-2.7M12 12v5.5M12 12L7 9.3"/>',
+  xray: '<rect x="3" y="3" width="11" height="11" rx="1.5" stroke-dasharray="2.2 2.2"/><rect x="10" y="10" width="11" height="11" rx="1.5"/>',
+  ruler: '<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
+  angle: '<path d="M4 20h16M4 20L15 5"/><path d="M10.5 20a6.5 6.5 0 0 0-2.6-5.2"/>',
+  rulerX: '<path d="M2 14L12 4l3 3L5 17z"/><path d="M6 10l1.5 1.5M9 7l1.5 1.5"/><path d="M15 15l6 6M21 15l-6 6"/>',
+  cutBox: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" stroke-dasharray="2.6 1.8"/><path d="M8.5 9.6l3.5 2 3.5-2v4.2l-3.5 2-3.5-2z"/>',
+  scissorsX: '<circle cx="5" cy="7" r="2.5"/><circle cx="5" cy="17" r="2.5"/><path d="M13 5L7 13.5M9.5 10.5l3.5 3.5"/><path d="M15 9l6 6M21 9l-6 6"/>',
+  ortho: '<path d="M4 9h11v11H4z"/><path d="M4 9l5-5h11l-5 5M20 4v11l-5 5"/>',
+  edges: '<path d="M4 9h11v11H4zM4 9l5-5h11l-5 5M20 4v11l-5 5"/><circle cx="4" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="20" r="1.4" fill="currentColor"/><circle cx="20" cy="4" r="1.4" fill="currentColor"/>',
+  info: '<path d="M4 4h16v11H10l-5 4.5V15H4z"/><path d="M8 8h8M8 11h5"/><path d="M19 17l3 3"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h18M3 14.5h18M9 4v16"/><path d="M13 12l3 3M16 12l-3 3" stroke-width="1.4"/>',
+  camera: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>',
+  share: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+};
+const btnTip = $("btnTip");
+for (const el of document.querySelectorAll("#bar button, #bar input")) {
+  if (el.dataset.icon) el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[el.dataset.icon]}</svg>`;
+  el.dataset.tip = el.title;
+  el.setAttribute("aria-label", el.title);
+  el.removeAttribute("title");
+  el.addEventListener("mouseenter", () => {
+    btnTip.textContent = el.dataset.tip;
+    btnTip.hidden = false;
+    const r = el.getBoundingClientRect();
+    btnTip.style.left = Math.max(8, Math.min(r.left + r.width / 2 - btnTip.offsetWidth / 2, innerWidth - btnTip.offsetWidth - 8)) + "px";
+    btnTip.style.top = r.top - btnTip.offsetHeight - 8 + "px";
+  });
+  el.addEventListener("mouseleave", () => { btnTip.hidden = true; });
+}
+let cfg = q.get("s") ? await get("/api/session?id=" + encodeURIComponent(q.get("s"))) : null;
+let tree = !cfg && !q.get("s") ? await get("api/tree") : null;
+let staticTree = false;              // a static package (no Node.js): files and attribute updates under ../models/
+if (!cfg && !tree && !q.get("s")) {
+  const listed = await get("models.json");
+  if (listed && listed.tree) { tree = listed.tree; staticTree = true; }   // files are fetched by their path
+  else cfg = listed;
+}
+cfg = cfg || (tree ? { lib: true, xkts: [] } : { xkts: q.getAll("file"), lib: q.get("lib") === "local" });
+const sdk = cfg.lib ? "./lib/xeokit/xeokit-sdk.min.es.js"
+                    : "https://cdn.jsdelivr.net/npm/@xeokit/xeokit-sdk@2.6.114/dist/xeokit-sdk.min.es.js";
+const { Viewer, XKTLoaderPlugin, NavCubePlugin, SectionPlanesPlugin, PointerLens, DistanceMeasurementsPlugin,
+        DistanceMeasurementsMouseControl, AngleMeasurementsPlugin, AngleMeasurementsMouseControl, math } = await import(sdk);
+
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const status = (text) => { $("status").textContent = text; };
+// the 3D canvas is transparent: the background (one colour, or a gradient from the colour above the horizon to the
+// one below it) is the CSS background of the page behind it, set in the settings dialog (⚙ in the bottom bar).
+// xeokit writes premultiplied colours into a transparent canvas: without premultipliedAlpha the browser would
+// darken them again (x-rayed / transparent objects would turn dark instead of pale).
+const viewer = new Viewer({ canvasId: "view", transparent: true, premultipliedAlpha: true, saoEnabled: false,
+                            preserveDrawingBuffer: true });
+const scene = viewer.scene;
+scene.highlightMaterial.fillColor = [0.45, 0.75, 1];      // hover: light blue, selection: yellow
+scene.highlightMaterial.fillAlpha = 0.6;
+scene.highlightMaterial.edgeColor = [0.45, 0.75, 1];
+scene.selectedMaterial.fillColor = [1, 0.83, 0];
+scene.selectedMaterial.fillAlpha = 0.9;
+scene.xrayMaterial.fillColor = [0.6, 0.7, 0.8];
+scene.xrayMaterial.fillAlpha = 0.12;
+scene.xrayMaterial.edgeAlpha = 0.25;
+scene.edgeMaterial.edgeColor = [0.1, 0.1, 0.1];
+scene.edgeMaterial.edgeAlpha = 0.5;
+// xeokit pans up / down with Z / X (QWERTY, with inertia): those letters are this page's shortcuts (window zoom,
+// x-ray), so the camera must not react to them.  The other keyboard navigation (W S A D Q E, arrows) stays.
+{
+  const cc = viewer.cameraControl;
+  const keyMap = { ...cc.keyMap };
+  keyMap[cc.PAN_UP] = [];
+  keyMap[cc.PAN_DOWN] = [];
+  cc.keyMap = keyMap;
+}
+scene.metrics.units = "millimeters";              // the model is in metres: measurements are shown in mm
+scene.metrics.scale = 1000;
+// XKT files are fetched here (as xeokit's own data source does) so that the download progress can be shown
+const xktSource = {
+  getManifest(src, ok, error) { fetch(src).then((r) => r.json()).then(ok, (e) => error(String(e))); },
+  getMetaModel(src, ok, error) { fetch(src).then((r) => r.json()).then(ok, (e) => error(String(e))); },
+  getXKT(src, ok, error) {
+    const request = new XMLHttpRequest();
+    request.open("GET", src, true);
+    request.responseType = "arraybuffer";
+    request.onprogress = (e) => loadProgress(src, e.loaded, e.lengthComputable ? e.total : 0);
+    request.onload = () => (request.status === 200 ? ok(request.response) : error("getXKT error: " + request.status));
+    request.onerror = () => error("getXKT error: network");
+    request.send(null);
+  },
+};
+const loader = new XKTLoaderPlugin(viewer, { dataSource: xktSource });
+new NavCubePlugin(viewer, { canvasId: "navcube", visible: true, cameraFly: true, fitVisible: true });
+const sections = new SectionPlanesPlugin(viewer, { overviewVisible: false });
+const lens = new PointerLens(viewer);
+const distances = new DistanceMeasurementsPlugin(viewer);
+const angles = new AngleMeasurementsPlugin(viewer);
+const distanceControl = new DistanceMeasurementsMouseControl(distances, { pointerLens: lens, snapping: true });
+const angleControl = new AngleMeasurementsMouseControl(angles, { pointerLens: lens, snapping: true });
+
+const visibleAABB = () => scene.getAABB(scene.visibleObjectIds.length ? scene.visibleObjectIds : undefined);
+function fit(aabb) {
+  // an oblique direction: a long pipe run would be seen end-on otherwise
+  const a = aabb || visibleAABB();
+  const c = [(a[0] + a[3]) / 2, (a[1] + a[4]) / 2, (a[2] + a[5]) / 2];
+  viewer.camera.look = c;
+  viewer.camera.eye = [c[0] + 1, c[1] + 0.7, c[2] + 1];
+  viewer.camera.up = [0, 1, 0];
+  viewer.cameraFlight.flyTo({ aabb: a, duration: 0.6 });
+}
+
+// ------------------------------------------------------------------------------------------ selection
+const picked3d = new Set();          // selected entity ids
+let xrayOthers = false;
+
+/** How the selection looks: normally yellow; with "x-ray the others" on, the selected components are not painted
+ *  yellow but come out of the transparency with their own colours while the rest stay transparent. */
+function showSelection() {
+  scene.setObjectsSelected(scene.selectedObjectIds, false);
+  scene.setObjectsXRayed(scene.xrayedObjectIds, false);
+  if (xrayOthers) {
+    scene.setObjectsXRayed(scene.objectIds, true);
+    scene.setObjectsXRayed([...picked3d], false);
+  } else scene.setObjectsSelected([...picked3d], true);
+  $("xray").classList.toggle("on", xrayOthers);
+}
+function setSelection(ids) {
+  picked3d.clear();
+  for (const id of ids) if (scene.objects[id]) picked3d.add(id);
+  showSelection();
+  showProperties();
+}
+function toggleSelect(entity, add) {
+  const ids = add ? new Set(picked3d) : new Set();
+  if (add && ids.has(entity.id)) ids.delete(entity.id);
+  else ids.add(entity.id);
+  setSelection(ids);
+}
+function showProperties() {
+  if (!picked3d.size) { $("props").innerHTML = tx("Bir elemana tıklayın."); return; }
+  const id = [...picked3d].pop();
+  const meta = viewer.metaScene.metaObjects[id];
+  let html = picked3d.size > 1 ? `<div class="hint">${tx("{n} eleman seçili; sonuncusu:", { n: picked3d.size })}</div>` : "";
+  html += `<h2>${esc(meta ? (meta.name || meta.type) : id)}</h2>`;
+  const attrs = attributesOf(id);
+  const rows = fieldRows(attrs, panelSettings);
+  html += rows.length ? `<table>${rows.join("")}</table>`
+    : '<div class="hint">Seçili alanlarda değer yok; ⚙ ile alan ekleyin.</div>';
+  if (panelSettings.more) {
+    const chosen = new Set(panelSettings.fields.map((f) => canon(f.key)));
+    const excel = propsOf(id).x;                   // shown apart below
+    const rest = Object.entries(attrs).filter(([k, v]) => !chosen.has(canon(k)) && !(k in excel) && v !== "" && v != null)
+      .sort(([a], [b]) => a.localeCompare(b, "tr"));
+    if (rest.length) html += `<details><summary class="hint">${tx("Diğer öznitelikler ({n})", { n: rest.length })}</summary><table>${
+      rest.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table></details>`;
+  }
+  // the values added from Excel (not in the model) are always shown, apart, unless chosen as panel fields above
+  const chosen = new Set(panelSettings.fields.map((f) => canon(f.key)));
+  const excel = Object.entries(propsOf(id).x).filter(([k]) => !chosen.has(canon(k)));
+  if (excel.length) html += `<div class="sub">Excel'den <span class="hint">(geçici, modelde yok)</span></div><table>${
+    excel.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
+  $("props").innerHTML = html;                   // a panel hidden with its button stays hidden
+}
+const fitSelection = () => { if (picked3d.size) fit(scene.getAABB([...picked3d])); };
+function hideSelected() {
+  if (!picked3d.size) return;
+  scene.setObjectsVisible([...picked3d], false);
+  setSelection([]);
+  refreshTreeChecks();
+}
+function isolateSelected() {
+  if (!picked3d.size) return;
+  scene.setObjectsVisible(scene.objectIds, false);
+  scene.setObjectsVisible([...picked3d], true);
+  fitSelection();
+  refreshTreeChecks();
+}
+function showAll() {
+  scene.setObjectsVisible(scene.objectIds, true);
+  xrayOthers = false;
+  showSelection();
+  refreshTreeChecks();
+}
+function toggleXray() {
+  xrayOthers = !xrayOthers;
+  showSelection();
+}
+
+// --------------------------------------------------------------------------------------- mouse modes
+let mode = "select";                 // select | distance | angle | zoom
+const MODE_TEXT = {
+  zoom: tx("Zoom: yakınlaştırmak istediğiniz bölgeyi fareyle çerçeveleyin (tıklama: 2 kat). Esc: vazgeç"),
+  distance: tx("Mesafe: iki nokta tıklayın (köşe ve kenarlara yakalar). Esc: bitir"),
+  angle: tx("Açı: üç nokta tıklayın (köşe noktası ortada). Esc: bitir"),
+};
+function setMode(next) {
+  if (mode === next) next = "select";
+  distanceControl.deactivate();
+  angleControl.deactivate();
+  mode = next;
+  if (mode === "distance") distanceControl.activate();
+  if (mode === "angle") angleControl.activate();
+  $("mDist").classList.toggle("on", mode === "distance");
+  $("mAngle").classList.toggle("on", mode === "angle");
+  $("mZoom").classList.toggle("on", mode === "zoom");
+  if (mode !== "zoom") zoomBox.hidden = true;
+  $("view").classList.toggle("crosshair", mode !== "select");
+  $("mode").hidden = mode === "select";
+  $("mode").textContent = MODE_TEXT[mode] || "";
+}
+
+// zoom window: the dragged rectangle fills the view afterwards (perspective: the camera moves closer along the
+// view direction, ortho: the scale shrinks).  The depth comes from the model surfaces inside the rectangle, so a
+// window drawn around thin pipes works even when its centre hits nothing.
+const zoomBox = document.createElement("div");
+zoomBox.id = "zoomRect";
+zoomBox.hidden = true;
+document.body.append(zoomBox);
+let zoomStart = null;
+const canvasXY = (e) => { const r = $("view").getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+// In zoom mode the left drag draws the window: its mousedown is taken here, in the capture phase, before xeokit's
+// camera control sees it (so the drag does not turn the model).  The camera control is never switched off for it:
+// xeokit would then miss the key-up of the Z that started the mode, believe Z is still held and no longer turn the
+// model with the left button (it turns only while no other key is down).
+document.addEventListener("mousedown", (e) => {
+  if (mode !== "zoom" || e.button !== 0 || e.target !== $("view")) return;
+  e.stopPropagation();
+  e.preventDefault();
+  zoomStart = [e.clientX, e.clientY];
+  Object.assign(zoomBox.style, { left: e.clientX + "px", top: e.clientY + "px", width: "0px", height: "0px" });
+  zoomBox.hidden = false;
+}, true);
+addEventListener("mousemove", (e) => {
+  if (!zoomStart) return;
+  Object.assign(zoomBox.style, {
+    left: Math.min(e.clientX, zoomStart[0]) + "px", top: Math.min(e.clientY, zoomStart[1]) + "px",
+    width: Math.abs(e.clientX - zoomStart[0]) + "px", height: Math.abs(e.clientY - zoomStart[1]) + "px" });
+});
+addEventListener("mouseup", (e) => {
+  if (!zoomStart) return;
+  const r = $("view").getBoundingClientRect();
+  const a = [zoomStart[0] - r.left, zoomStart[1] - r.top], b = canvasXY(e);
+  zoomStart = null;
+  zoomBox.hidden = true;
+  try { zoomToWindow(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); }
+  finally { setMode("select"); }
+});
+function zoomToWindow(x, y, w, h) {
+  const canvas = scene.canvas.canvas;
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
+  if (w < 6 && h < 6) { x -= cw / 4; y -= ch / 4; w = cw / 2; h = ch / 2; }      // a click: 2x around that point
+  const cam = viewer.camera;
+  const dir = viewDirection();
+  const centre = [x + w / 2, y + h / 2];
+  const ray = (pos) => {
+    const o = math.vec3(), d = math.vec3();
+    math.canvasPosToWorldRay(canvas, cam.viewMatrix, cam.projMatrix, cam.projection, pos, o, d);
+    return [o, d];
+  };
+  // depth of the model inside the window (along the view direction): the median of a grid of surface picks
+  const depths = [];
+  for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
+    const hit = scene.pick({ canvasPos: [x + (w * i) / 6, y + (h * j) / 6], pickSurface: true });
+    if (hit && hit.worldPos) depths.push(math.dotVec3(math.subVec3(hit.worldPos, cam.eye, math.vec3()), dir));
+  }
+  depths.sort((p, q) => p - q);
+  const lookDepth = math.dotVec3(math.subVec3(cam.look, cam.eye, math.vec3()), dir);
+  const depth = depths.length ? depths[depths.length >> 1] : lookDepth;
+  const [o, d] = ray(centre);
+  // the point on the centre ray at that depth becomes the new look point
+  const t = (depth - math.dotVec3(math.subVec3(o, cam.eye, math.vec3()), dir)) / (math.dotVec3(d, dir) || 1);
+  const target = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+  const factor = Math.min(Math.max(w / cw, h / ch, 0.002), 1);
+  if (cam.projection === "ortho") {
+    const keep = Math.max(lookDepth, 0.1);
+    viewer.cameraFlight.flyTo({ look: target, eye: target.map((v, k) => v - dir[k] * keep), up: cam.up, duration: 0.4,
+                                orthoScale: cam.ortho.scale * factor });
+  } else {
+    const dist = Math.max(depth * factor, 0.05);
+    viewer.cameraFlight.flyTo({ look: target, eye: target.map((v, k) => v - dir[k] * dist), up: cam.up, duration: 0.4 });
+  }
+}
+
+// xeokit reports a right click as a click too: only the left button selects (a right click keeps a Ctrl selection
+// for the context menu)
+let clickButton = 0;
+$("view").addEventListener("mousedown", (e) => {
+  clickButton = e.button;
+  // xeokit keeps its own list of held keys and turns the model only while none is held; a key-up it never saw (a key
+  // let go in the browser's find bar or in another window) would stop the turning for good.  A mouse press tells which
+  // modifiers are really down: when none is but xeokit still holds keys, its lists are cleared (as xeokit does on blur).
+  const input = scene.input;
+  if (!e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && (input.keyDown.some(Boolean) || input.ctrlDown || input.shiftDown)) {
+    dispatchEvent(new Event("blur"));             // the camera control's list
+    input.keyDown.length = 0;
+    input.ctrlDown = input.shiftDown = input.altDown = false;
+  }
+}, true);
+scene.input.on("mouseclicked", (coords) => {
+  if (clickButton !== 0 || mode !== "select") return;
+  const hit = scene.pick({ canvasPos: coords });
+  if (hit && hit.entity) toggleSelect(hit.entity, scene.input.ctrlDown || scene.input.shiftDown);
+  else if (!scene.input.ctrlDown) setSelection([]);
+});
+
+// ------------------------------------------------------------------------------------------- sections
+function viewDirection() {                    // (the window zoom moves along it)
+  const e = viewer.camera.eye, l = viewer.camera.look;
+  const d = [l[0] - e[0], l[1] - e[1], l[2] - e[2]];
+  const n = Math.hypot(...d) || 1;
+  return d.map((v) => v / n);
+}
+/** Section box: six planes on the faces of the bounding box of `ids` (their length, width and height, with a small
+ *  margin so that their own surfaces are not cut), each removing what lies outside; it replaces the other sections. */
+function sectionBox(ids, label = "") {
+  ids = ids.filter((id) => scene.objects[id]);
+  if (!ids.length) { status(tx("Kesit kutusu için önce bileşen seçin (Ctrl+tık ile birden çok).")); return; }
+  const a = scene.getAABB(ids);
+  const pad = Math.max(0.005, 0.01 * Math.hypot(a[3] - a[0], a[4] - a[1], a[5] - a[2]));
+  const centre = [(a[0] + a[3]) / 2, (a[1] + a[4]) / 2, (a[2] + a[5]) / 2];
+  sections.clear();
+  for (let k = 0; k < 3; k++) for (const side of [-1, 1]) {
+    const pos = [...centre], dir = [0, 0, 0];
+    pos[k] = (side < 0 ? a[k] : a[k + 3]) + side * pad;
+    dir[k] = -side;                              // xeokit keeps what lies in a plane's direction: inward
+    sections.createSectionPlane({ pos, dir });
+  }
+  $("secClear").classList.add("on");
+  fit(a);
+  const mm = (k) => Math.round((a[k + 3] - a[k]) * 1000);
+  status(tx("Kesit kutusu{label}: {n} eleman, {size} mm (X × Z × yükseklik)", { label: label ? " (" + label + ")" : "", n: ids.length, size: `${mm(0)} × ${mm(2)} × ${mm(1)}` }));
+}
+$("secBox").onclick = () => sectionBox([...picked3d]);
+$("secClear").onclick = () => { sections.clear(); $("secClear").classList.remove("on"); };
+
+// ------------------------------------------------------------------------------------------- toolbar
+$("fit").onclick = () => fit();
+$("fitSel").onclick = fitSelection;
+$("hide").onclick = hideSelected;
+$("isolate").onclick = isolateSelected;
+$("xray").onclick = toggleXray;
+$("showAll").onclick = showAll;
+$("xrayAlpha").oninput = () => { scene.xrayMaterial.fillAlpha = Number($("xrayAlpha").value); };
+$("mDist").onclick = () => setMode("distance");
+$("mAngle").onclick = () => setMode("angle");
+$("mZoom").onclick = () => setMode("zoom");
+$("clearMeasure").onclick = () => { distances.clear(); angles.clear(); };
+$("ortho").onclick = () => {
+  viewer.camera.projection = viewer.camera.projection === "ortho" ? "perspective" : "ortho";
+  $("ortho").classList.toggle("on", viewer.camera.projection === "ortho");
+};
+let edgesOn = false;
+$("edges").onclick = () => {
+  edgesOn = !edgesOn;
+  scene.setObjectsEdges(scene.objectIds, edgesOn);
+  $("edges").classList.toggle("on", edgesOn);
+};
+// The screenshot is rendered SHOT_SCALE times the size of the view (sharper lines and text, the measurement labels
+// scaled with it), within what the graphics card can draw and 16 megapixels.  When the browser cannot make a picture
+// that large (little free memory) it tries 2x, then the view's own size; a failure is shown, never swallowed.  The PNG
+// is saved through a Blob (a data URL of that size may be refused by the browser).
+const SHOT_SCALE = 3;
+async function snapshotBlob(w, h, scale) {
+  const canvas = scene.canvas.canvas;
+  try {
+    const shot = await viewer.getSnapshotWithPlugins({ format: "png", includeGizmos: false,
+                                                       width: Math.floor(w * scale), height: Math.floor(h * scale) });
+    return await withBackground(shot);
+  } catch (e) {
+    try { viewer.endSnapshot(); } catch { /* not begun */ }
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; scene.glRedraw(); }
+    throw e;
+  }
+}
+$("shot").onclick = async () => {
+  const canvas = scene.canvas.canvas;
+  const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+  const maxSide = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS), 16384);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const best = Math.max(1, Math.min(SHOT_SCALE, maxSide / Math.max(w, h), Math.sqrt(16e6 / (w * h))));
+  status(tx("Ekran görüntüsü hazırlanıyor..."));
+  let blob = null, used = 0, error = null;
+  for (const scale of [...new Set([best, Math.min(best, 2), 1])]) {
+    try { blob = await snapshotBlob(w, h, scale); used = scale; break; }
+    catch (e) { error = e; console.warn(`screenshot at ${scale}x failed:`, e); }
+  }
+  if (!blob) { status(tx("Ekran görüntüsü alınamadı: ") + (error && error.message ? error.message : error)); return; }
+  const now = new Date(), two = (n) => String(n).padStart(2, "0");            // local time: Rencons-YYYYMMDD-HHMMSS.png
+  const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-` +
+                `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `Rencons-${stamp}.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  status(tx("Ekran görüntüsü indirildi: {w} × {h} piksel PNG", { w: Math.floor(w * used), h: Math.floor(h * used) }) +
+         (used < best ? tx(" (bellek yetmediği için daha küçük).") : "."));
+};
+// ------------------------------------------------------------------------------------- background (settings)
+const BG_KEY = "pyiviewcad.xkt.background";
+const BG_DEFAULT = { mode: "single", color: "#202830", top: "#6f8aa6", bottom: "#23282e" };
+const isColor = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+function readBackground() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(BG_KEY) || "null"); } catch { /* ignore */ }
+  const bg = { ...BG_DEFAULT };
+  if (saved && typeof saved === "object") {
+    if (saved.mode === "gradient" || saved.mode === "single") bg.mode = saved.mode;
+    for (const k of ["color", "top", "bottom"]) if (isColor(saved[k])) bg[k] = saved[k];
+  }
+  return bg;
+}
+let background = readBackground();
+const bgCss = (bg) => (bg.mode === "gradient" ? `linear-gradient(to bottom, ${bg.top}, ${bg.bottom})` : bg.color);
+// on the page behind the canvas: Chrome does not paint the CSS background of a WebGL canvas element itself
+function showBackground(bg) { document.body.style.background = bgCss(bg); }
+showBackground(background);
+
+/** The snapshot of the transparent canvas drawn over the background, as a PNG Blob. */
+async function withBackground(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext("2d");
+  if (background.mode === "gradient") {
+    const grad = g.createLinearGradient(0, 0, 0, c.height);
+    grad.addColorStop(0, background.top);
+    grad.addColorStop(1, background.bottom);
+    g.fillStyle = grad;
+  } else g.fillStyle = background.color;
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0);
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error(tx("PNG oluşturulamadı")))), "image/png"));
+}
+
+const bgDlg = $("bgDlg");
+const bgDraft = () => ({ mode: $("bgMode").value, color: $("bgColor").value, top: $("bgTop").value, bottom: $("bgBottom").value });
+function bgPreview() {                          // the dialog shows the choice on the model at once
+  const bg = bgDraft();
+  $("bgSingle").hidden = bg.mode !== "single";
+  $("bgTopRow").hidden = $("bgBottomRow").hidden = bg.mode !== "gradient";
+  $("bgPreview").style.background = bgCss(bg);
+  showBackground(bg);
+}
+function bgFill(bg) {
+  $("bgMode").value = bg.mode;
+  $("bgColor").value = bg.color;
+  $("bgTop").value = bg.top;
+  $("bgBottom").value = bg.bottom;
+  bgPreview();
+}
+function bgClose() { bgDlg.hidden = true; showBackground(background); }
+for (const id of ["bgMode", "bgColor", "bgTop", "bgBottom"]) $(id).addEventListener("input", bgPreview);
+$("viewCfg").onclick = () => { bgFill(background); bgDlg.hidden = false; };
+$("bgDefault").onclick = () => bgFill(BG_DEFAULT);
+$("bgCancel").onclick = bgClose;
+$("bgApply").onclick = () => {
+  background = bgDraft();
+  try { localStorage.setItem(BG_KEY, JSON.stringify(background)); } catch { /* private window: kept for this page only */ }
+  bgClose();
+};
+
+function showPanel(side, on) {
+  $(side).hidden = !on;
+  $(side === "left" ? "btnLeft" : "btnRight").classList.toggle("on", on);
+}
+$("btnLeft").onclick = () => showPanel("left", $("left").hidden);
+$("btnRight").onclick = () => showPanel("right", $("right").hidden);
+$("closeLeft").onclick = () => showPanel("left", false);
+$("closeRight").onclick = () => showPanel("right", false);
+
+// ------------------------------------------------------------------------------------ hover information
+// A box with the attributes of the component under the mouse; the user chooses which attributes, in which order and
+// with which labels (Ayarla...).  Settings { enabled, hideEmpty, fields: [{ key, label }] } are kept in this browser;
+// the XKT viewer server can hold a default for everybody (/api/settings, "Sunucuya kaydet"), as the iModel viewer.
+const HOVER_KEY = "pyiviewcad.xkt.hover";
+const HOVER_DEFAULTS = {
+  enabled: true, hideEmpty: true,
+  fields: [{ key: "Name", label: tx("Ad") }, { key: "PCFType", label: tx("Tür") }, { key: "ComponentType", label: tx("Bileşen türü") },
+    { key: "Pipeline", label: tx("Hat") }, { key: "REPEAT-WELD-IDENTIFIER", label: tx("Kaynak no") }, { key: "UID", label: "UID" }],
+};
+const canon = (s) => String(s ?? "").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, "");     // attribute names: letters and digits only
+function normalizeFields(raw, defaults = HOVER_DEFAULTS) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  const fields = Array.isArray(s.fields) ? s.fields.filter((f) => f && typeof f.key === "string" && f.key.trim())
+    .map((f) => ({ key: f.key.trim(), label: String(f.label ?? "").trim() || f.key.trim() })).slice(0, 60) : defaults.fields;
+  return { enabled: s.enabled !== false, hideEmpty: s.hideEmpty !== false, more: s.more === true, fields };
+}
+let serverHover = null;              // the server's default (null: none, or no settings API)
+const settingsApi = await fetch("api/settings").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+if (settingsApi && settingsApi.tooltip) serverHover = normalizeFields(settingsApi.tooltip);
+const PANEL_KEY = "pyiviewcad.xkt.panel";
+const PANEL_DEFAULTS = {
+  hideEmpty: true, more: false,
+  fields: [{ key: "Name", label: tx("Ad") }, { key: "PCFType", label: tx("Tür") }, { key: "ComponentType", label: tx("Bileşen türü") },
+    { key: "ItemCode", label: "Malzeme kodu" }, { key: "Description", label: tx("Açıklama") }, { key: "Pipeline", label: tx("Hat") },
+    { key: "PIPING-SPEC", label: "Spec" }, { key: "CATEGORY", label: "Kategori" }, { key: "WEIGHT", label: tx("Ağırlık") },
+    { key: "UID", label: "UID" }],
+};
+let panelSettings = (() => {
+  if (settingsApi) return normalizeFields(settingsApi.panel ?? PANEL_DEFAULTS, PANEL_DEFAULTS);   // shared on the server
+  try { const local = JSON.parse(localStorage.getItem(PANEL_KEY) || "null"); if (local) return normalizeFields(local, PANEL_DEFAULTS); } catch { /* ignore */ }
+  return normalizeFields(PANEL_DEFAULTS, PANEL_DEFAULTS);
+})();
+let hoverSettings = (() => {
+  try { const local = JSON.parse(localStorage.getItem(HOVER_KEY) || "null"); if (local) return normalizeFields(local); } catch { /* ignore */ }
+  return normalizeFields(serverHover ?? HOVER_DEFAULTS);
+})();
+setHoverButton();
+
+const tip = document.createElement("div");
+tip.id = "hoverTip";
+tip.hidden = true;
+document.body.append(tip);
+let hoverId = "";
+let hoverTimer = 0;
+function hideTip() {
+  tip.hidden = true;
+  if (hoverId && scene.objects[hoverId]) scene.objects[hoverId].highlighted = false;
+  hoverId = "";
+}
+function attributesOf(id) {
+  const m = viewer.metaScene.metaObjects[id];
+  const p = propsOf(id);
+  return { Type: m ? m.type : "", ...p.p, ...p.c };             // the component's own value wins over its pipeline's
+}
+function hoverValue(attrs, key) {
+  if (attrs[key] !== undefined) return attrs[key];
+  const want = canon(key);
+  for (const k of Object.keys(attrs)) if (canon(k) === want) return attrs[k];
+  return undefined;
+}
+function placeTip(x, y) {
+  tip.style.left = Math.min(x + 16, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.min(y + 18, innerHeight - tip.offsetHeight - 8) + "px";
+}
+function fieldRows(attrs, settings) {
+  const rows = [];
+  for (const f of settings.fields) {
+    const v = hoverValue(attrs, f.key);
+    const empty = v === undefined || v === null || v === "";
+    if (empty && settings.hideEmpty) continue;
+    rows.push(`<tr><td>${esc(f.label)}</td><td>${empty ? "" : esc(v)}</td></tr>`);
+  }
+  return rows;
+}
+function showTip(id, x, y) {
+  const rows = fieldRows(attributesOf(id), hoverSettings);
+  if (!rows.length) { tip.hidden = true; return; }
+  tip.innerHTML = `<table>${rows.join("")}</table>`;
+  tip.hidden = false;
+  placeTip(x, y);
+}
+function probe(cx, cy) {
+  if (!hoverSettings.enabled || mode !== "select" || !menu.hidden) { hideTip(); return; }
+  const rect = $("view").getBoundingClientRect();
+  const hit = scene.pick({ canvasPos: [cx - rect.left, cy - rect.top] });
+  const id = hit && hit.entity && viewer.metaScene.metaObjects[hit.entity.id] ? hit.entity.id : "";
+  if (!id) { hideTip(); return; }
+  if (id === hoverId) { placeTip(cx, cy); return; }
+  hideTip();
+  hoverId = id;
+  scene.objects[id].highlighted = true;
+  showTip(id, cx, cy);
+}
+$("view").addEventListener("mousemove", (e) => {
+  if (e.buttons) { hideTip(); return; }             // rotating / panning: no box
+  clearTimeout(hoverTimer);
+  const { clientX, clientY } = e;
+  hoverTimer = setTimeout(() => probe(clientX, clientY), 40);
+});
+$("view").addEventListener("mouseleave", () => { clearTimeout(hoverTimer); hideTip(); });
+$("view").addEventListener("wheel", hideTip, { passive: true });
+function saveHover() {
+  try { localStorage.setItem(HOVER_KEY, JSON.stringify(hoverSettings)); } catch { /* private window */ }
+}
+function setHoverButton() { $("hoverOn").classList.toggle("on", hoverSettings.enabled); }
+$("hoverOn").onclick = () => {
+  hoverSettings = { ...hoverSettings, enabled: !hoverSettings.enabled };
+  setHoverButton();
+  saveHover();
+  if (!hoverSettings.enabled) hideTip();
+};
+
+// field chooser dialog (hover box and attributes panel): which attributes, in which order, with which labels
+const fieldDlg = document.createElement("div");
+fieldDlg.id = "hoverDialog";
+fieldDlg.hidden = true;
+document.body.append(fieldDlg);
+const hoverDlg = fieldDlg;
+function modelKeys() {
+  const all = new Set(["Type"]);
+  for (const id of componentIds()) { const p = propsOf(id); for (const k in p.c) all.add(k); for (const k in p.p) all.add(k); }
+  return [...all].sort((a, b) => a.localeCompare(b, "tr"));
+}
+// spec: { title, enabledLabel?, moreLabel?, draft, apply(clean) -> message, server?(clean) -> message,
+//         serverTitle?, reset?() -> settings, resetLabel?, resetTitle?, applyLabel? }
+function openFieldDialog(spec) {
+  const draft = JSON.parse(JSON.stringify(spec.draft));
+  const escA = (s) => esc(s).replace(/"/g, "&quot;");
+  let message = "";
+  const render = () => {
+    const q = (fieldDlg.querySelector("#hdSearch")?.value || "").toLowerCase();
+    const chosen = new Set(draft.fields.map((f) => canon(f.key)));
+    const free = modelKeys().filter((k) => !chosen.has(canon(k)) && (!q || k.toLowerCase().includes(q)));
+    fieldDlg.innerHTML = `
+      <div class="hd-box">
+        <h2>${esc(spec.title)}</h2>
+        ${spec.enabledLabel ? `<label><input type="checkbox" id="hdOn" ${draft.enabled ? "checked" : ""}> ${esc(spec.enabledLabel)}</label><br>` : ""}
+        <label><input type="checkbox" id="hdEmpty" ${draft.hideEmpty ? "checked" : ""}> Değeri boş olan alanları gizle</label>
+        ${spec.moreLabel ? `<br><label><input type="checkbox" id="hdMore" ${draft.more ? "checked" : ""}> ${esc(spec.moreLabel)}</label>` : ""}
+        <div class="hd-cols">
+          <div>
+            <div class="sub">Modeldeki öznitelikler <span class="hint">(eklemek için tıklayın)</span></div>
+            <input type="search" id="hdSearch" placeholder="Ara..." value="${escA(q)}">
+            <div class="hd-list">${free.map((k) => `<div class="hd-key" data-key="${escA(k)}">+ ${esc(k)}</div>`).join("") || '<span class="hint">Eklenecek öznitelik yok (model yükleyin).</span>'}</div>
+            <div class="hint" style="margin-top:4px">Listede olmayan bir adı elle ekleyin:</div>
+            <input type="text" id="hdManual" placeholder="öznitelik adı"> <button id="hdAdd">Ekle</button>
+          </div>
+          <div>
+            <div class="sub">Gösterilecek alanlar <span class="hint">(sıra ve etiket)</span></div>
+            <div class="hd-list">${draft.fields.map((f, i) => `<div class="hd-field" data-i="${i}">
+                <input type="text" class="hd-label" value="${escA(f.label)}" title="${escA(f.key)}">
+                <span class="hint">${esc(f.key)}</span>
+                <button data-act="up" title="Yukarı">↑</button><button data-act="down" title="Aşağı">↓</button><button data-act="del" title="Kaldır">×</button>
+              </div>`).join("") || '<span class="hint">Alan yok: soldan ekleyin.</span>'}</div>
+          </div>
+        </div>
+        <div class="hd-bar">
+          <button id="hdApply"><b>${esc(spec.applyLabel || tx("Uygula"))}</b></button>
+          ${spec.server && settingsApi ? `<button id="hdServer" title="${escA(spec.serverTitle || "")}">Sunucuya kaydet</button>` : ""}
+          ${spec.reset ? `<button id="hdReset" title="${escA(spec.resetTitle || "")}">${esc(spec.resetLabel || tx("Varsayılana dön"))}</button>` : ""}
+          <button id="hdClose">Kapat</button>
+          <span id="hdMsg" class="hint">${esc(message)}</span>
+        </div>
+      </div>`;
+    const read = () => {                           // keep what was typed
+      if (spec.enabledLabel) draft.enabled = fieldDlg.querySelector("#hdOn").checked;
+      if (spec.moreLabel) draft.more = fieldDlg.querySelector("#hdMore").checked;
+      draft.hideEmpty = fieldDlg.querySelector("#hdEmpty").checked;
+      fieldDlg.querySelectorAll(".hd-field").forEach((row) => { draft.fields[Number(row.dataset.i)].label = row.querySelector(".hd-label").value; });
+    };
+    const again = () => { message = ""; render(); };
+    fieldDlg.querySelector("#hdSearch").oninput = () => {
+      read();
+      again();
+      const box = fieldDlg.querySelector("#hdSearch");
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    };
+    fieldDlg.querySelectorAll(".hd-key").forEach((el) => {
+      el.onclick = () => { read(); draft.fields.push({ key: el.dataset.key, label: el.dataset.key }); again(); };
+    });
+    fieldDlg.querySelector("#hdAdd").onclick = () => {
+      const k = fieldDlg.querySelector("#hdManual").value.trim();
+      if (k && !draft.fields.some((f) => canon(f.key) === canon(k))) { read(); draft.fields.push({ key: k, label: k }); again(); }
+    };
+    fieldDlg.querySelectorAll(".hd-field button").forEach((b) => {
+      b.onclick = () => {
+        read();
+        const i = Number(b.closest(".hd-field").dataset.i);
+        if (b.dataset.act === "del") draft.fields.splice(i, 1);
+        else {
+          const j = b.dataset.act === "up" ? i - 1 : i + 1;
+          if (j >= 0 && j < draft.fields.length) [draft.fields[i], draft.fields[j]] = [draft.fields[j], draft.fields[i]];
+        }
+        again();
+      };
+    });
+    const say = (t) => { message = t; fieldDlg.querySelector("#hdMsg").textContent = t; };
+    fieldDlg.querySelector("#hdApply").onclick = async () => { read(); say(await spec.apply(normalizeFields(draft))); };
+    const server = fieldDlg.querySelector("#hdServer");
+    if (server) server.onclick = async () => { read(); say(await spec.server(normalizeFields(draft))); };
+    const reset = fieldDlg.querySelector("#hdReset");
+    if (reset) reset.onclick = () => { Object.assign(draft, JSON.parse(JSON.stringify(spec.reset()))); render(); };
+    fieldDlg.querySelector("#hdClose").onclick = () => { fieldDlg.hidden = true; };
+  };
+  render();
+  fieldDlg.hidden = false;
+}
+async function postSettings(part) {
+  try {
+    const resp = await fetch("api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(part) });
+    const data = await resp.json();
+    return resp.ok ? "" : tx("Kaydedilemedi: ") + (data.error || resp.status);
+  } catch (e) { return tx("Kaydedilemedi: ") + e.message; }
+}
+$("hoverCfg").onclick = () => openFieldDialog({
+  title: tx("Fare üstü bilgi ayarları"),
+  enabledLabel: tx("Bir bileşenin üzerine gelince bilgi kutusunu göster"),
+  draft: hoverSettings,
+  apply: (clean) => {
+    hoverSettings = clean;
+    saveHover();
+    setHoverButton();
+    hideTip();
+    return tx("Uygulandı (bu tarayıcıda saklandı).");
+  },
+  server: async (clean) => {
+    const error = await postSettings({ tooltip: clean });
+    if (error) return error;
+    serverHover = clean;
+    return tx("Sunucuya kaydedildi: ayarı olmayan herkes bunu görür.");
+  },
+  serverTitle: tx("Bu ayarı sunucuda varsayılan olarak saklar (ayarı olmayan herkes bunu görür)"),
+  reset: () => {
+    try { localStorage.removeItem(HOVER_KEY); } catch { /* ignore */ }
+    hoverSettings = normalizeFields(serverHover ?? HOVER_DEFAULTS);
+    setHoverButton();
+    return hoverSettings;
+  },
+  resetTitle: tx("Kendi ayarınızı siler; sunucu varsayılanı (yoksa ilk ayar) kullanılır"),
+});
+
+// attributes panel: only the chosen fields, in their order.  On the XKT viewer server the choice is kept on the
+// server for everybody (viewer-settings.json, "panel"); without a server (local viewer) in this browser.
+$("propsCfg").onclick = () => openFieldDialog({
+  title: "Öznitelik paneli ayarları",
+  moreLabel: tx("Seçilmeyen öznitelikleri panelin altında katlanmış \"Diğer öznitelikler\" olarak göster"),
+  draft: panelSettings,
+  applyLabel: settingsApi ? tx("Kaydet (sunucu)") : tx("Kaydet"),
+  apply: async (clean) => {
+    if (settingsApi) {
+      const error = await postSettings({ panel: clean });
+      if (error) return error;
+    } else {
+      try { localStorage.setItem(PANEL_KEY, JSON.stringify(clean)); } catch { /* private window */ }
+    }
+    panelSettings = clean;
+    showProperties();
+    return settingsApi ? tx("Sunucuya kaydedildi: herkes bu alanları görür.") : tx("Kaydedildi (bu tarayıcıda).");
+  },
+  reset: () => normalizeFields(PANEL_DEFAULTS, PANEL_DEFAULTS),
+  resetLabel: tx("Varsayılan alanlar"),
+  resetTitle: tx("Listeyi varsayılan alanlarla doldurur (Kaydet'e basınca geçerli olur)"),
+});
+
+// ------------------------------------------------------------------------------- export to Excel
+// Right click → "Excel'e aktar": the selected components as a one-sheet .xlsx, one row per component and one
+// column per ticked attribute.  Written in the browser the way the reader above reads it: a zip of XML parts
+// (deflate-raw), inline strings, no library.
+const xlsDlg = document.createElement("div");
+xlsDlg.id = "xlsDlg";
+xlsDlg.hidden = true;
+document.body.append(xlsDlg);
+let xlsChosen = null;                // the column keys ticked last time (this page); null: everything
+const xmlEsc = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function cellRef(col, row) {
+  let s = "";
+  for (let n = col + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s + row;
+}
+/** A cell: numbers (or strings that are exactly a number) as numeric cells, everything else as inline text. */
+function cellXml(v, col, row) {
+  if (v === "" || v == null) return "";
+  const n = typeof v === "number" ? v
+    : typeof v === "string" && v.trim() !== "" && String(Number(v)) === v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? `<c r="${cellRef(col, row)}"><v>${n}</v></c>`
+    : `<c r="${cellRef(col, row)}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+}
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(u8) {
+  let c = 0xffffffff;
+  for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+/** [[name, text], ...] -> a zip (deflated entries) as a Blob. */
+async function zipParts(parts) {
+  const enc = new TextEncoder(), chunks = [], central = [];
+  const d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const header = (f, isCentral) => {
+    const b = new DataView(new ArrayBuffer(isCentral ? 46 : 30));
+    let i = 0;
+    const u16 = (v) => { b.setUint16(i, v, true); i += 2; };
+    const u32 = (v) => { b.setUint32(i, v, true); i += 4; };
+    u32(isCentral ? 0x02014b50 : 0x04034b50);
+    if (isCentral) u16(20);
+    u16(20); u16(0x0800); u16(8); u16(dosTime); u16(dosDate);
+    u32(f.crc); u32(f.data.length); u32(f.size); u16(f.name.length); u16(0);
+    if (isCentral) { u16(0); u16(0); u16(0); u32(0); u32(f.offset); }
+    return b.buffer;
+  };
+  let offset = 0;
+  for (const [name, text] of parts) {
+    const raw = enc.encode(text);
+    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    const f = { name: enc.encode(name), data: new Uint8Array(await new Response(stream).arrayBuffer()), size: raw.length, crc: crc32(raw), offset };
+    chunks.push(header(f, false), f.name, f.data);
+    offset += 30 + f.name.length + f.data.length;
+    central.push(f);
+  }
+  const dirStart = offset;
+  for (const f of central) { chunks.push(header(f, true), f.name); offset += 46 + f.name.length; }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, central.length, true);
+  end.setUint16(10, central.length, true);
+  end.setUint32(12, offset - dirStart, true);
+  end.setUint32(16, dirStart, true);
+  chunks.push(end.buffer);
+  return new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+/** rows: [[cell, ...], ...] (the first row is the header) -> a one-sheet .xlsx Blob. */
+function xlsxBlob(rows, sheetName) {
+  const widths = rows[0].map((_, c) => Math.min(60, Math.max(8, ...rows.map((r) => String(r[c] ?? "").length + 2))));
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${
+    widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${
+    rows.map((cells, r) => `<row r="${r + 1}">${cells.map((v, c) => cellXml(v, c, r + 1)).join("")}</row>`).join("")}</sheetData></worksheet>`;
+  const name = xmlEsc(String(sheetName).replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet1");
+  return zipParts([
+    ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+    ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
+    ["xl/worksheets/sheet1.xml", sheet],
+  ]);
+}
+/** The columns the selected components can be exported with: the fixed ones (id, name, file, pipeline, type),
+ *  then every attribute any of them has (the model's and the ones added from Excel); `filled`: how many of the
+ *  components have a value. */
+function xlsColumns(ids) {
+  const meta = viewer.metaScene.metaObjects;
+  const cols = [
+    { key: "@id", label: "ID", get: (id) => id },
+    { key: "@name", label: tx("Ad"), get: (id) => (meta[id] && meta[id].name) || "" },
+    { key: "@file", label: FIXED["@file"], get: (id) => levelValue("@file", id) },
+    { key: "@pipeline", label: FIXED["@pipeline"], get: (id) => levelValue("@pipeline", id) },
+    { key: "@type", label: FIXED["@type"], get: (id) => levelValue("@type", id) },
+  ];
+  const keys = new Set();
+  for (const id of ids) for (const k of Object.keys(attributesOf(id))) if (k !== "Type") keys.add(k);
+  for (const k of [...keys].sort((a, b) => a.localeCompare(b, "tr"))) cols.push({ key: "c:" + k, label: k, get: (id) => attributesOf(id)[k] ?? "" });
+  for (const c of cols) c.filled = ids.filter((id) => { const v = c.get(id); return v !== "" && v != null; }).length;
+  return cols;
+}
+function openXlsDialog(ids) {
+  const cols = xlsColumns(ids);
+  const chosen = new Set(xlsChosen ? cols.filter((c) => xlsChosen.has(c.key)).map((c) => c.key) : cols.map((c) => c.key));
+  let message = "", q = "";
+  const render = () => {
+    const shown = cols.filter((c) => !q || c.label.toLowerCase().includes(q));
+    xlsDlg.innerHTML = `
+      <div class="hd-box" style="width:min(520px,94vw)">
+        <h2>${tx("Excel'e aktar")}</h2>
+        <div class="hint">${tx("{n} seçili eleman: her eleman bir satır, işaretli her öznitelik bir sütun olur.", { n: ids.length })}</div>
+        <div class="upd-row"><input type="search" id="xlsSearch" placeholder="${escA(tx("Ara..."))}" value="${escA(q)}" style="flex:1;min-width:120px">
+          <button id="xlsAll">${tx("Tümünü seç")}</button><button id="xlsNone">${tx("Temizle")}</button></div>
+        <div class="hd-list" style="max-height:52vh">${shown.map((c) => `<label class="hd-key" style="display:flex;gap:6px;align-items:center">
+            <input type="checkbox" data-key="${escA(c.key)}" ${chosen.has(c.key) ? "checked" : ""}>
+            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(c.label)}</span>
+            <span class="hint">${tx("{n} dolu", { n: c.filled })}</span></label>`).join("") || `<span class="hint">${tx("Öznitelik yok.")}</span>`}</div>
+        <div class="hd-bar">
+          <button id="xlsSave" ${chosen.size ? "" : "disabled"}><b>${tx("İndir (.xlsx)")}</b></button>
+          <button id="xlsClose">${tx("Kapat")}</button>
+          <span class="hint">${tx("{k} / {n} sütun seçili", { k: chosen.size, n: cols.length })}</span>
+          <span id="xlsMsg" class="hint">${esc(message)}</span>
+        </div>
+      </div>`;
+    const search = xlsDlg.querySelector("#xlsSearch");
+    search.oninput = () => {
+      q = search.value.trim().toLowerCase();
+      render();
+      const s = xlsDlg.querySelector("#xlsSearch");
+      s.focus();
+      s.setSelectionRange(s.value.length, s.value.length);
+    };
+    xlsDlg.querySelectorAll("input[data-key]").forEach((box) => {
+      box.onchange = () => { if (box.checked) chosen.add(box.dataset.key); else chosen.delete(box.dataset.key); render(); };
+    });
+    xlsDlg.querySelector("#xlsAll").onclick = () => { shown.forEach((c) => chosen.add(c.key)); render(); };
+    xlsDlg.querySelector("#xlsNone").onclick = () => { shown.forEach((c) => chosen.delete(c.key)); render(); };
+    xlsDlg.querySelector("#xlsClose").onclick = () => { xlsDlg.hidden = true; };
+    xlsDlg.querySelector("#xlsSave").onclick = async () => {
+      const picked = cols.filter((c) => chosen.has(c.key));
+      xlsChosen = new Set(chosen);
+      try {
+        const rows = [picked.map((c) => c.label), ...ids.map((id) => picked.map((c) => c.get(id)))];
+        const blob = await xlsxBlob(rows, tx("Öznitelikler"));
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${tx("secili-oznitelikler")}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        message = tx("{n} satır, {k} sütun indirildi.", { n: ids.length, k: picked.length });
+      } catch (e) { message = tx("Yazılamadı: ") + (e.message || e); }
+      xlsDlg.querySelector("#xlsMsg").textContent = message;
+    };
+  };
+  render();
+  xlsDlg.hidden = false;
+  xlsDlg.querySelector("#xlsSearch").focus();
+}
+
+// --------------------------------------------------------------------------------------- context menu
+const menu = $("menu");
+let downAt = null;
+$("view").addEventListener("mousedown", (e) => { if (e.button === 2) downAt = [e.clientX, e.clientY]; });
+$("view").addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const moved = downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4;    // a right-drag pans
+  downAt = null;
+  if (moved || mode !== "select") return;
+  const rect = $("view").getBoundingClientRect();
+  const canvasPos = [e.clientX - rect.left, e.clientY - rect.top];
+  const hit = scene.pick({ canvasPos, pickSurface: true });
+  if (hit && hit.entity && !picked3d.has(hit.entity.id)) setSelection([hit.entity.id]);
+  const items = [];
+  if (picked3d.size) {
+    items.push([tx("Seçime git"), fitSelection], [tx("Gizle"), hideSelected], [tx("Ayır"), isolateSelected],
+               [xrayOthers ? tx("Saydamlığı kaldır") : tx("Diğerlerini saydam yap"), toggleXray]);
+    items.push([tx("Seçime göre kesit kutusu"), () => sectionBox([...picked3d])]);
+    // colours for this page only (as the model tree's group colours): every selected component, the .xkt unchanged
+    const ids = [...picked3d];
+    const at = [e.clientX, e.clientY];
+    items.push([ids.length > 1 ? tx("Renklendir... ({n} eleman)", { n: ids.length }) : tx("Renklendir..."), () => {
+      setSelection([]);                          // the yellow of the selection would hide the colour being chosen
+      openColorPicker(at[0], at[1], sessionColors.get(ids[0]), (hex) => colorGroup(ids, hex),
+                      ids.length > 1 ? tx("Renklendir: {n} eleman", { n: ids.length }) : tx("Renklendir: seçili eleman"));
+    }]);
+    if (ids.some((id) => sessionColors.has(id))) items.push([tx("Rengi kaldır"), () => colorGroup(ids, null)]);
+    items.push([tx("Excel'e aktar (.xlsx)..."), () => openXlsDialog(ids)]);
+    items.push([tx("Seçimi kaldır"), () => setSelection([])], null);
+  }
+  items.push([tx("Hepsini göster"), showAll], [tx("Modele git"), () => fit()]);
+  menu.replaceChildren(...items.map((it) => {
+    if (!it) return document.createElement("hr");
+    const div = document.createElement("div");
+    div.textContent = it[0];
+    div.onclick = () => { menu.hidden = true; it[1](); };
+    return div;
+  }));
+  menu.style.left = Math.min(e.clientX, innerWidth - 200) + "px";
+  menu.style.top = Math.min(e.clientY, innerHeight - 30 * items.length) + "px";
+  menu.hidden = false;
+});
+addEventListener("mousedown", (e) => { if (!menu.contains(e.target)) menu.hidden = true; });
+
+addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (!$("groupDlg").hidden) { if (k === "escape") $("groupDlg").hidden = true; return; }
+  if (!bgDlg.hidden) { if (k === "escape") bgClose(); return; }
+  if (!colorPop.hidden && k === "escape") { colorPop.hidden = true; return; }
+  if (!updDlg.hidden) { if (k === "escape") updDlg.hidden = true; return; }
+  if (!hoverDlg.hidden) { if (k === "escape") hoverDlg.hidden = true; return; }
+  if (!xlsDlg.hidden) { if (k === "escape") xlsDlg.hidden = true; return; }
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (k === "escape") { menu.hidden = true; setMode("select"); }
+  else if (k === "h" || k === "delete") hideSelected();
+  else if (k === "i") isolateSelected();
+  else if (k === "x") toggleXray();
+  else if (k === "f") fitSelection();
+  else if (k === "z") setMode("zoom");
+});
+
+// ----------------------------------------------------------------------------------------------- search
+$("search").addEventListener("input", () => {
+  const text = $("search").value.trim().toLowerCase();
+  const out = $("results");
+  out.replaceChildren();
+  if (text.length < 2) return;
+  let n = 0;
+  for (const [id, m] of Object.entries(viewer.metaScene.metaObjects)) {
+    if (!scene.objects[id]) continue;
+    const hit = String(m.name).toLowerCase().includes(text) || String(m.type).toLowerCase().includes(text)
+      || Object.values(attributesOf(id)).some((v) => String(v).toLowerCase().includes(text));
+    if (!hit) continue;
+    const div = document.createElement("div");
+    div.className = "res";
+    div.textContent = `${m.name || m.type} · ${m.type}`;
+    div.onclick = () => { scene.objects[id].visible = true; setSelection([id]); fitSelection(); refreshTreeChecks(); };
+    out.appendChild(div);
+    if (++n >= 50) { out.insertAdjacentHTML("beforeend", '<div class="hint">İlk 50 sonuç gösterildi.</div>'); break; }
+  }
+  if (!n) out.innerHTML = '<div class="hint">Sonuç yok.</div>';
+});
+
+// ------------------------------------------------------------------------------------------- model tree
+// The loaded components grouped by levels the user picks (⚙ Gruplama): the file (isometric), its pipeline, the
+// PCF type or any component / pipeline attribute.  Branches are drawn when they are opened, the checkboxes show
+// and change visibility, a name selects that group and flies to it.  The choice is kept in this browser.
+const modelNames = new Map();        // model id -> file name shown at the "Dosya" level
+const GROUP_KEY = "pyiviewcad.xkt.grouping";
+const DEFAULT_LEVELS = ["@file", "@pipeline", "@type"];
+const FIXED = { "@file": tx("Dosya (isometri)"), "@pipeline": tx("Hat"), "@type": tx("PCF türü") };
+let levels = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(GROUP_KEY));
+    return Array.isArray(v) && v.every((k) => typeof k === "string") ? v : DEFAULT_LEVELS;
+  } catch { return DEFAULT_LEVELS; }
+})();
+const collator = new Intl.Collator("tr", { numeric: true, sensitivity: "base" });
+const propCache = new Map();         // entity id -> { c: component attributes, p: pipeline attributes,
+                                     //   x: the ones added from Excel (also in c) }
+const treeBoxes = [];                // { box, ids } of every drawn tree checkbox
+const LEAF_LIMIT = 2000;
+
+function propsOf(id) {
+  let hit = propCache.get(id);
+  if (!hit) {
+    const m = viewer.metaScene.metaObjects[id];
+    const flat = (mo) => {
+      const o = {};
+      for (const ps of (mo && mo.propertySets) || []) for (const p of ps.properties || []) o[p.name] = p.value;
+      return o;
+    };
+    hit = { c: flat(m), p: flat(m && m.parent), x: {} };
+    if (updates.length) applyUpdates(hit.c, hit.p, hit.x);
+    propCache.set(id, hit);
+  }
+  return hit;
+}
+function levelValue(key, id) {
+  const m = viewer.metaScene.metaObjects[id];
+  if (key === "@file") return modelNames.get(id.split("#")[0]) || id.split("#")[0];
+  if (key === "@pipeline") return (m && m.parent && m.parent.name) || "";
+  if (key === "@type") return (m && m.type) || "";
+  const p = propsOf(id);
+  return (key.startsWith("p:") ? p.p : key.startsWith("x:") ? p.x : p.c)[key.slice(2)] ?? "";
+}
+// level keys: @file / @pipeline / @type, c:<component attribute>, p:<pipeline attribute>, x:<attribute from Excel>
+const levelLabel = (key) => FIXED[key] || (key.startsWith("p:") ? tx("Hat · ") : "") + key.slice(2);
+const EMPTY_GROUP = (key) => (key.startsWith("x:") ? tx("(Excel'de yok)") : tx("(boş)"));
+const componentIds = () => Object.keys(scene.objects).filter((id) => viewer.metaScene.metaObjects[id]);
+
+function buildTree() {
+  propCache.clear();
+  treeBoxes.length = 0;
+  const root = { label: "", ids: [], children: new Map() };
+  for (const id of componentIds()) {
+    let node = root;
+    node.ids.push(id);
+    for (const key of levels) {
+      const raw = String(levelValue(key, id));
+      const v = raw || EMPTY_GROUP(key);
+      let child = node.children.get(v);
+      if (!child) node.children.set(v, child = { label: v, ids: [], children: new Map(), empty: !raw });
+      child.ids.push(id);
+      node = child;
+    }
+  }
+  $("groupInfo").textContent = root.ids.length ? [...levels.map(levelLabel), tx("bileşen")].join(" → ") : "";
+  const host = $("mtree");
+  host.replaceChildren();
+  if (!root.ids.length) { host.textContent = tx("Model yüklenince burada görünür."); return; }
+  if (levels.length) renderTreeLevel(root, host, 0);
+  else renderLeaves(root.ids, host);
+  refreshTreeChecks();
+}
+function nodeCheckbox(ids) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  treeBoxes.push({ box, ids });
+  box.onclick = (e) => e.stopPropagation();
+  box.onchange = () => {
+    scene.setObjectsVisible(ids, box.checked);
+    if (!box.checked) setSelection([...picked3d].filter((id) => scene.objects[id] && scene.objects[id].visible));
+    refreshTreeChecks();
+  };
+  return box;
+}
+function nameSpan(text, ids) {
+  const s = document.createElement("span");
+  s.className = "name";
+  s.textContent = text;
+  s.title = tx("Seç ve odaklan");
+  s.onclick = (e) => {
+    e.preventDefault();                          // a click on the name selects, the arrow opens the branch
+    e.stopPropagation();
+    scene.setObjectsVisible(ids, true);
+    setSelection(ids);
+    fitSelection();
+    refreshTreeChecks();
+  };
+  return s;
+}
+// Group colours: the swatch on the right of a group gives its components a colour for this page only.  The colours are
+// kept in memory (entity id -> #rrggbb), never in the .xkt files or the browser's storage: a reload or a closed
+// browser forgets them.  They outlive a new grouping and a model loaded again within the page.
+const sessionColors = new Map();
+const swatches = [];                 // { show } of every drawn group swatch
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+function colorGroup(ids, hex) {
+  const present = ids.filter((id) => scene.objects[id]);
+  scene.setObjectsColorized(present, hex ? rgbOf(hex) : null);    // null: the model's own colours again
+  for (const id of ids) {
+    if (hex) sessionColors.set(id, hex);
+    else sessionColors.delete(id);
+  }
+  refreshSwatches();
+}
+function reapplyColors() {                        // a model loaded (again): its components get their colour back
+  const byColor = new Map();
+  for (const [id, hex] of sessionColors) if (scene.objects[id]) byColor.set(hex, [...(byColor.get(hex) || []), id]);
+  for (const [hex, ids] of byColor) scene.setObjectsColorized(ids, rgbOf(hex));
+}
+function refreshSwatches() {
+  for (let i = swatches.length - 1; i >= 0; i--) {
+    if (!swatches[i].button.isConnected) { swatches.splice(i, 1); continue; }
+    swatches[i].show();
+  }
+}
+// The colour window (a group's swatch, or "Renklendir..." in the context menu): a colour chosen with the picker, typed
+// as #rrggbb / R, G, B, or taken from the saved colours.  The saved colours (palette: [{ name, color }]) are the
+// user's standard colours; the XKT viewer server keeps them for everybody (/api/settings, "palette"), without a
+// server this browser does.  Only the colours are saved, never which group got which colour.
+const PALETTE_KEY = "pyiviewcad.xkt.palette";
+const cleanPalette = (list) => (Array.isArray(list) ? list : []).filter((c) => c && isColor(c.color)).slice(0, 200)
+  .map((c) => ({ name: String(c.name ?? "").trim().slice(0, 80) || c.color.toLowerCase(), color: c.color.toLowerCase() }));
+let palette = cleanPalette(settingsApi ? settingsApi.palette : (() => {
+  try { return JSON.parse(localStorage.getItem(PALETTE_KEY) || "[]"); } catch { return []; }
+})());
+async function savePalette() {
+  if (settingsApi) return postSettings({ palette });
+  try { localStorage.setItem(PALETTE_KEY, JSON.stringify(palette)); return ""; }
+  catch { return tx("Kaydedilemedi: tarayıcı depolaması kapalı."); }
+}
+const rgbText = (hex) => rgbOf(hex).map((v) => Math.round(v * 255)).join(", ");
+/** "#rrggbb", "rrggbb" or "R, G, B" (0-255) as #rrggbb, else null. */
+function colorFromText(text) {
+  const t = String(text).trim().split("·")[0].trim();
+  if (/^#?[0-9a-f]{6}$/i.test(t)) return ("#" + t.replace("#", "")).toLowerCase();
+  const m = t.match(/^(\d{1,3})\s*[,; ]\s*(\d{1,3})\s*[,; ]\s*(\d{1,3})$/);
+  if (m && m.slice(1).every((v) => Number(v) <= 255)) return "#" + m.slice(1).map((v) => Number(v).toString(16).padStart(2, "0")).join("");
+  return null;
+}
+const colorPop = $("colorPop");
+let colorJob = null;                 // { title, onPick, hex, message }
+/** Opens the colour window at (x, y) with `initial`; `onPick(hex)` colours the components (live, while choosing). */
+function openColorPicker(x, y, initial, onPick, title = tx("Renklendir")) {
+  colorJob = { title, onPick, hex: initial || "#ff8c00", message: "" };
+  renderColorPop();
+  colorPop.hidden = false;
+  colorPop.style.left = Math.max(8, Math.min(x, innerWidth - colorPop.offsetWidth - 8)) + "px";
+  colorPop.style.top = Math.max(8, Math.min(y, innerHeight - colorPop.offsetHeight - 8)) + "px";
+}
+function renderColorPop() {
+  const job = colorJob, hex = job.hex;
+  const chosen = palette.findIndex((c) => c.color === hex);
+  colorPop.innerHTML = `
+    <div class="cp-head"><b title="${escA(job.title)}">${esc(job.title)}</b><button class="x" id="cpClose" title="Kapat (Esc)">×</button></div>
+    <div class="cp-row"><span class="cp-l">Kayıtlı renk</span>
+      <select id="cpSaved" title="Daha önce kaydedilen renkler"><option value="">${palette.length ? tx("— seçin —") : tx("— kayıtlı renk yok —")}</option>${
+        palette.map((c, i) => `<option value="${i}" ${i === chosen ? "selected" : ""}>${esc(c.name)} · ${rgbText(c.color)}</option>`).join("")}</select>
+      <button id="cpDel" title="Seçili kayıtlı rengi listeden sil" ${chosen < 0 ? "disabled" : ""}>Sil</button></div>
+    <div class="cp-row"><span class="cp-l">Renk</span><input type="color" id="cpColor" value="${hex}" title="Renk seçici">
+      <input type="text" id="cpText" value="${hex} · ${rgbText(hex)}" title="#rrggbb ya da R, G, B yazıp Enter"></div>
+    <div class="cp-row"><span class="cp-l">Ad</span>
+      <input type="text" id="cpName" placeholder="ör. Erection Complete" value="${chosen >= 0 ? escA(palette[chosen].name) : ""}">
+      <button id="cpSave" title="Bu rengi bu adla kayıtlı renklere ekler (aynı ad varsa rengini değiştirir)">Kaydet</button></div>
+    <div class="hint">${esc(job.message || (settingsApi ? tx("Kayıtlı renkler sunucuda, herkes için saklanır.") :
+      tx("Kayıtlı renkler bu tarayıcıda saklanır.")))} Boyama yalnız bu oturum içindir.</div>`;
+  const pick = (value) => { job.hex = value; job.onPick(value); };
+  const q = (sel) => colorPop.querySelector(sel);
+  q("#cpClose").onclick = () => { colorPop.hidden = true; };
+  q("#cpSaved").onchange = (e) => {
+    if (e.target.value === "") return;
+    pick(palette[Number(e.target.value)].color);
+    job.message = "";
+    renderColorPop();
+  };
+  q("#cpColor").oninput = (e) => { pick(e.target.value); q("#cpText").value = `${e.target.value} · ${rgbText(e.target.value)}`; };
+  q("#cpColor").onchange = () => renderColorPop();               // the saved colour that matches, if any
+  q("#cpText").onchange = (e) => {
+    const value = colorFromText(e.target.value);
+    if (value) { pick(value); job.message = ""; }
+    else job.message = tx("Renk #rrggbb ya da R, G, B (0-255) biçiminde olmalı.");
+    renderColorPop();
+  };
+  q("#cpSave").onclick = async () => {
+    const name = q("#cpName").value.trim() || job.hex;
+    const same = palette.findIndex((c) => c.name.toLocaleLowerCase("tr") === name.toLocaleLowerCase("tr"));
+    if (same >= 0) palette[same] = { name, color: job.hex };
+    else palette.push({ name, color: job.hex });
+    const error = await savePalette();
+    job.message = error || `"${name}" kaydedildi.`;
+    renderColorPop();
+  };
+  q("#cpDel").onclick = async () => {
+    if (chosen < 0) return;
+    const [gone] = palette.splice(chosen, 1);
+    const error = await savePalette();
+    job.message = error || `"${gone.name}" listeden silindi.`;
+    renderColorPop();
+  };
+}
+addEventListener("mousedown", (e) => { if (!colorPop.hidden && !colorPop.contains(e.target)) colorPop.hidden = true; });
+function colorButton(ids, label) {
+  const wrap = document.createElement("span");
+  wrap.className = "clr";
+  const button = document.createElement("button");
+  button.className = "sw";
+  const clear = document.createElement("button");
+  clear.className = "swx";
+  clear.textContent = "×";
+  clear.title = tx("Grubun rengini kaldır");
+  const show = () => {
+    const first = sessionColors.get(ids[0]);
+    const same = first && ids.every((id) => sessionColors.get(id) === first) ? first : "";
+    button.classList.toggle("set", !!same);
+    button.style.background = same || "";
+    button.title = (same ? tx("Grubun rengi {color}: ", { color: same }) : "") + tx("grubun rengini değiştir (yalnız bu oturumda; sayfa yenilenince kalkar)");
+    clear.hidden = !ids.some((id) => sessionColors.has(id));
+  };
+  // a click must not open / close the branch (the swatch is inside its <summary>)
+  for (const el of [button, clear]) el.addEventListener("mousedown", (e) => e.stopPropagation());
+  button.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const r = button.getBoundingClientRect();
+    openColorPicker(r.left, r.bottom + 2, sessionColors.get(ids[0]), (hex) => colorGroup(ids, hex),
+                    `Grup: ${label} (${ids.length})`);
+  };
+  clear.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    colorGroup(ids, null);
+  };
+  swatches.push({ button, show });
+  show();
+  wrap.append(button, clear);
+  return wrap;
+}
+function renderTreeLevel(node, parent, depth) {
+  // the groups without a value ("(boş)", "(Excel'de yok)") last, the others in natural order
+  const last = (c) => (c.empty ? 1 : 0);
+  for (const child of [...node.children.values()].sort((a, b) => last(a) - last(b) || collator.compare(a.label, b.label))) {
+    const d = document.createElement("details");
+    const s = document.createElement("summary");
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = ` (${child.ids.length})`;
+    s.append(colorButton(child.ids, child.label), nodeCheckbox(child.ids), " ", nameSpan(child.label, child.ids), n);
+    d.appendChild(s);
+    let filled = false;
+    d.addEventListener("toggle", () => {
+      if (!d.open || filled) return;
+      filled = true;
+      if (depth + 1 < levels.length) renderTreeLevel(child, d, depth + 1);
+      else renderLeaves(child.ids, d);
+      refreshTreeChecks();
+    });
+    parent.appendChild(d);
+  }
+}
+function renderLeaves(ids, parent) {
+  const meta = viewer.metaScene.metaObjects;
+  const sorted = [...ids].sort((a, b) => collator.compare(meta[a].name || "", meta[b].name || ""));
+  for (const id of sorted.slice(0, LEAF_LIMIT)) {
+    const row = document.createElement("div");
+    row.className = "leaf";
+    row.append(nodeCheckbox([id]), " ", nameSpan(meta[id].name || meta[id].type, [id]));
+    parent.appendChild(row);
+  }
+  if (sorted.length > LEAF_LIMIT)
+    parent.insertAdjacentHTML("beforeend", `<div class="leaf hint">${tx("… {n} bileşen daha (aramayı kullanın)", { n: sorted.length - LEAF_LIMIT })}</div>`);
+}
+function refreshTreeChecks() {
+  for (let i = treeBoxes.length - 1; i >= 0; i--) {
+    const { box, ids } = treeBoxes[i];
+    if (!box.isConnected) { treeBoxes.splice(i, 1); continue; }
+    let n = 0;
+    for (const id of ids) if (scene.objects[id] && scene.objects[id].visible) n++;
+    box.checked = n > 0 && n === ids.length;
+    box.indeterminate = n > 0 && n < ids.length;
+  }
+}
+
+$("mtAll").onclick = () => {
+  scene.setObjectsVisible(componentIds(), true);
+  refreshTreeChecks();
+};
+$("mtColors").onclick = () => colorGroup([...sessionColors.keys()], null);
+$("mtNone").onclick = () => {
+  scene.setObjectsVisible(componentIds(), false);
+  setSelection([]);
+  refreshTreeChecks();
+};
+
+// grouping settings
+let draft = [];
+function fieldOptions() {
+  const c = new Set(), p = new Set(), x = new Set();
+  for (const u of updates) for (const f of u.fields) x.add(f.attr);   // the Excel ones, also where no row matched
+  for (const id of componentIds()) {
+    const a = propsOf(id);
+    for (const k in a.c) if (!(k in a.x)) c.add(k);
+    for (const k in a.p) p.add(k);
+  }
+  const sorted = (s) => [...s].sort(collator.compare);
+  return [...Object.keys(FIXED), ...sorted(x).map((k) => "x:" + k), ...sorted(c).map((k) => "c:" + k),
+          ...sorted(p).map((k) => "p:" + k)];
+}
+const LEVEL_GROUPS = [["@", "Sabit"], ["x:", "Excel'den (geçici)"], ["c:", tx("Bileşen öznitelikleri")], ["p:", tx("Hat öznitelikleri")]];
+function renderLevels() {
+  const opts = fieldOptions();
+  for (const k of draft) if (!opts.includes(k)) opts.push(k);    // a choice whose attribute is not in the loaded files
+  const host = $("levels");
+  host.replaceChildren();
+  const button = (text, title, fn, off) => {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.title = title;
+    b.disabled = !!off;
+    b.onclick = fn;
+    return b;
+  };
+  draft.forEach((key, i) => {
+    const row = document.createElement("div");
+    row.className = "lvl";
+    const sel = document.createElement("select");
+    for (const [prefix, title] of LEVEL_GROUPS) {             // the choices in sections: Excel ones are easy to find
+      const group = document.createElement("optgroup");
+      group.label = title;
+      for (const k of opts) if (k.startsWith(prefix)) group.appendChild(new Option(levelLabel(k), k, false, k === key));
+      if (group.children.length) sel.appendChild(group);
+    }
+    sel.onchange = () => { draft[i] = sel.value; };
+    const num = document.createElement("b");
+    num.textContent = i + 1 + ".";
+    row.append(num, sel,
+      button("↑", tx("Yukarı taşı"), () => { [draft[i - 1], draft[i]] = [draft[i], draft[i - 1]]; renderLevels(); }, i === 0),
+      button("↓", tx("Aşağı taşı"), () => { [draft[i + 1], draft[i]] = [draft[i], draft[i + 1]]; renderLevels(); }, i === draft.length - 1),
+      button("×", tx("Düzeyi kaldır"), () => { draft.splice(i, 1); renderLevels(); }));
+    host.appendChild(row);
+  });
+  if (!draft.length) host.innerHTML = '<div class="hint">Düzey yok: bileşenler düz liste olarak gösterilir.</div>';
+}
+$("groupCfg").onclick = () => { draft = [...levels]; renderLevels(); $("groupDlg").hidden = false; };
+$("lvlAdd").onclick = () => { draft.push("@type"); renderLevels(); };
+$("lvlDefault").onclick = () => { draft = [...DEFAULT_LEVELS]; renderLevels(); };
+$("lvlCancel").onclick = () => { $("groupDlg").hidden = true; };
+$("lvlApply").onclick = () => {
+  levels = [...draft];
+  try { localStorage.setItem(GROUP_KEY, JSON.stringify(levels)); } catch { /* private window: kept for this page only */ }
+  $("groupDlg").hidden = true;
+  buildTree();
+};
+
+// --------------------------------------------------------------------------- attribute updates from Excel
+// Temporary attributes from an Excel table (.xlsx / .xlsm / .csv), apart from the model's own.  The page reads the
+// file; a row belongs to the components whose key attributes hold the row's key cells (e.g. Unique = Unique Spool, or
+// PipeLineReference + SPL = Pipeline + SpoolNumber) and every chosen column becomes an attribute of its own named
+// "<prefix> · <column>" (Excel · Status next to the model's Spool Status): the model's attributes never change, and
+// neither do the .xkt files.  The XKT viewer server keeps the list for everybody (/api/updates,
+// models/attribute-updates.json) until it is removed; a static package reads ../models/attribute-updates.json.  The
+// attributes are added when they are shown (panel, hover box, search, model tree).
+const UPD_PREFIX = "Excel";
+let updates = [];                    // [{ name, file, sheet, date, prefix, keys: [{ column, attr }], fields: [...], rows }]
+let updIndex = [];                   // per update: Map(key text -> row); a row is the key cells, then the field cells
+let updServer = false;               // the list can be saved on the server
+let updScope = "all";                // "user": the logged-in user's own list (database); "all": the shared file
+const cellText = (v) => String(v ?? "").trim();
+const updKey = (vals) => vals.map((v) => cellText(v).toUpperCase()).join("\u0001");
+
+function setUpdates(list) {
+  updates = list;
+  updIndex = list.map((u) => {
+    const map = new Map();
+    for (const r of u.rows) {
+      const cells = r.slice(0, u.keys.length);
+      if (cells.some((c) => !cellText(c))) continue;
+      const k = updKey(cells);
+      if (!map.has(k)) map.set(k, r);              // a repeated key: the first row counts (as the attribute database)
+    }
+    return map;
+  });
+}
+/** The name under which `obj` holds attribute `key` (exactly, else with the same letters and digits). */
+function nameIn(obj, key) {
+  if (key in obj) return key;
+  const want = canon(key);
+  for (const k in obj) if (canon(k) === want) return k;
+  return undefined;
+}
+/** The values of the key attributes, the component's own first, then its pipeline's; null when one is empty. */
+function keyValues(c, p, keys) {
+  const vals = [];
+  for (const k of keys) {
+    const n = nameIn(c, k.attr), np = n === undefined ? nameIn(p, k.attr) : undefined;
+    const v = n !== undefined ? c[n] : np !== undefined ? p[np] : "";
+    if (!cellText(v)) return null;
+    vals.push(v);
+  }
+  return vals;
+}
+/** Adds the matching Excel rows to the component's attributes `c` and `x` (the Excel ones) in list order; `p`: its
+ *  pipeline's attributes.  An attribute of the model is never changed (a later Excel table may replace an earlier
+ *  one's value of the same name). */
+function applyUpdates(c, p, x) {
+  updates.forEach((u, i) => {
+    const vals = keyValues(c, p, u.keys);
+    const row = vals && updIndex[i].get(updKey(vals));
+    if (!row) return;
+    u.fields.forEach((f, j) => {
+      const v = row[u.keys.length + j];
+      if (!cellText(v)) return;                     // an empty cell adds nothing
+      if ((f.attr in c || f.attr in p) && !(f.attr in x)) return;
+      c[f.attr] = x[f.attr] = v;
+    });
+  });
+}
+const excelName = (prefix, column) => `${cellText(prefix) || UPD_PREFIX} · ${column}`;
+/** How an update matches the loaded components: { keys, rows (keys found), comps, dup, empty, unmatched }. */
+function updStats(u) {
+  const map = new Map();
+  let dup = 0, empty = 0;
+  for (const r of u.rows) {
+    const cells = r.slice(0, u.keys.length);
+    if (cells.some((c) => !cellText(c))) { empty++; continue; }
+    const k = updKey(cells);
+    if (map.has(k)) dup++;
+    else map.set(k, 0);
+  }
+  let comps = 0;
+  for (const id of componentIds()) {
+    const { c, p } = propsOf(id);
+    const vals = keyValues(c, p, u.keys);
+    const k = vals && updKey(vals);
+    if (k && map.has(k)) { map.set(k, map.get(k) + 1); comps++; }
+  }
+  const unmatched = [...map].filter(([, n]) => !n).map(([k]) => k.split("\u0001").join(" / "));
+  return { keys: map.size, rows: map.size - unmatched.length, comps, dup, empty, unmatched };
+}
+function updatesChanged() {
+  buildTree();                                      // also forgets the attributes read so far
+  showProperties();
+  hideTip();
+}
+{
+  const fromServer = q.get("s") ? null : await get("api/updates");
+  updServer = !!(fromServer && Array.isArray(fromServer.updates));
+  if (updServer && fromServer.scope === "user") updScope = "user";
+  const saved = updServer ? fromServer : staticTree ? await get("../models/attribute-updates.json") : null;
+  if (saved && Array.isArray(saved.updates)) setUpdates(saved.updates);
+}
+
+// --- reading the Excel file in the browser: .xlsx is a zip of XML parts (no library needed); .csv as text
+async function unzip(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
+  let end = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
+    if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  }
+  if (end < 0) throw new Error(tx("Excel (.xlsx) dosyası değil"));
+  const files = new Map();
+  let at = v.getUint32(end + 16, true);
+  for (let n = v.getUint16(end + 10, true); n > 0; n--) {
+    if (v.getUint32(at, true) !== 0x02014b50) throw new Error(tx("bozuk .xlsx dosyası"));
+    const nameLen = v.getUint16(at + 28, true);
+    files.set(dec.decode(u8.subarray(at + 46, at + 46 + nameLen)),
+              { method: v.getUint16(at + 10, true), size: v.getUint32(at + 20, true), local: v.getUint32(at + 42, true) });
+    at += 46 + nameLen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+  }
+  return async (name) => {
+    const f = files.get(name);
+    if (!f) return null;
+    const start = f.local + 30 + v.getUint16(f.local + 26, true) + v.getUint16(f.local + 28, true);
+    const raw = u8.subarray(start, start + f.size);
+    if (f.method === 0) return dec.decode(raw);
+    if (f.method !== 8) throw new Error(tx("desteklenmeyen sıkıştırma"));
+    const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return dec.decode(await new Response(stream).arrayBuffer());
+  };
+}
+const xmlDoc = (text) => new DOMParser().parseFromString(text, "application/xml");
+const xmlTags = (node, name) => [...node.getElementsByTagNameNS("*", name)];
+function columnIndex(ref) {
+  let n = 0;
+  for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + ch.charCodeAt(0) - 64;
+  return n - 1;
+}
+const numberText = (v) => (v !== "" && Number.isFinite(Number(v)) ? String(Number(Number(v).toPrecision(15))) : v);
+async function readXlsx(buf) {
+  const part = await unzip(buf);
+  const book = xmlDoc(await part("xl/workbook.xml") || "");
+  const rels = xmlDoc(await part("xl/_rels/workbook.xml.rels") || "<r/>");
+  const target = new Map(xmlTags(rels, "Relationship").map((r) => [r.getAttribute("Id"), r.getAttribute("Target")]));
+  const shared = [];
+  const sst = await part("xl/sharedStrings.xml");
+  if (sst) for (const si of xmlTags(xmlDoc(sst), "si")) {
+    shared.push(xmlTags(si, "t").filter((t) => t.parentNode.localName !== "rPh").map((t) => t.textContent).join(""));
+  }
+  const sheets = xmlTags(book, "sheet").map((sh) => {
+    const rid = sh.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+    const t = target.get(rid) || "";
+    return { name: sh.getAttribute("name"), path: t.startsWith("/") ? t.slice(1) : "xl/" + t.replace(/^\.\//, "") };
+  });
+  if (!sheets.length) throw new Error(tx("çalışma sayfası bulunamadı"));
+  return {
+    sheets: sheets.map((sh) => sh.name),
+    async rows(name) {
+      const doc = xmlDoc(await part(sheets.find((sh) => sh.name === name).path) || "");
+      const out = [];
+      for (const row of xmlTags(doc, "row")) {
+        const cells = [];
+        let col = 0;
+        for (const c of xmlTags(row, "c")) {
+          if (c.getAttribute("r")) col = columnIndex(c.getAttribute("r"));
+          const type = c.getAttribute("t");
+          const v = xmlTags(c, "v")[0]?.textContent ?? "";
+          cells[col++] = type === "s" ? shared[Number(v)] ?? "" : type === "inlineStr" ? xmlTags(c, "t").map((t) => t.textContent).join("")
+            : type === "b" ? (v === "1" ? "TRUE" : "FALSE") : type === "str" || type === "e" ? v : numberText(v);
+        }
+        const r = Number(row.getAttribute("r")) - 1;
+        out[Number.isInteger(r) && r >= 0 ? r : out.length] = Array.from(cells, (x) => x ?? "");
+      }
+      return Array.from(out, (r) => r || []);
+    },
+  };
+}
+function readCsv(buf) {
+  let text;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { text = new TextDecoder("windows-1254").decode(buf); }
+  text = text.replace(/^﻿/, "");
+  const first = text.split(/\r?\n/, 1)[0];
+  const sep = [";", "\t", ","].sort((a, b) => first.split(b).length - first.split(a).length)[0];
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && !cell) quoted = true;
+    else if (ch === sep) { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+/** { name, sheets: [names], rows(sheet) -> [[cell, ...], ...] } of an .xlsx / .xlsm / .csv file. */
+async function readTableFile(file) {
+  const buf = await file.arrayBuffer();
+  if (/\.csv$/i.test(file.name)) {
+    const rows = readCsv(buf);
+    return { name: file.name, sheets: [file.name.replace(/\.csv$/i, "")], rows: async () => rows };
+  }
+  return { name: file.name, ...(await readXlsx(buf)) };
+}
+
+// --- suggestions: the key columns and the attributes the other columns belong to
+/** The key ({ col, attr } list, one or two pairs) matching most loaded components without repeated rows. */
+function suggestKeys(t) {
+  const objs = componentIds().slice(0, 20000).map((id) => attributesOf(id));
+  if (!objs.length) return null;
+  const where = new Map();                          // value -> attributes holding it
+  for (const a of objs) for (const [k, v] of Object.entries(a)) {
+    const s = cellText(v).toUpperCase();
+    if (!s) continue;
+    let set = where.get(s);
+    if (!set) where.set(s, set = new Set());
+    set.add(k);
+  }
+  const pairs = [];
+  t.header.forEach((h, col) => {
+    const seen = new Set(), count = new Map();
+    for (const r of t.data) {
+      const s = cellText(r[col]).toUpperCase();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      for (const a of where.get(s) || []) count.set(a, (count.get(a) || 0) + 1);
+    }
+    for (const [attr, n] of count) pairs.push({ col, attr, n });
+  });
+  pairs.sort((a, b) => b.n - a.n);
+  const top = pairs.slice(0, 10);
+  const tries = top.map((pr) => [pr]);
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) {
+    if (top[i].col !== top[j].col && top[i].attr !== top[j].attr) tries.push([top[i], top[j]]);
+  }
+  const better = (a, b) => (a.dup > 0) !== (b.dup > 0) ? a.dup === 0
+    : a.comps !== b.comps ? a.comps > b.comps : a.keys.length < b.keys.length;
+  let best = null;
+  for (const keys of tries) {
+    const map = new Set();
+    let dup = 0, comps = 0;
+    for (const r of t.data) {
+      const cells = keys.map((k) => r[k.col]);
+      if (cells.some((c) => !cellText(c))) continue;
+      const k = updKey(cells);
+      if (map.has(k)) dup++;
+      else map.add(k);
+    }
+    for (const a of objs) {
+      const vals = keys.map((k) => a[k.attr]);
+      if (!vals.some((v) => !cellText(v)) && map.has(updKey(vals))) comps++;
+    }
+    const score = { keys, comps, dup };
+    if (comps && (!best || better(score, best))) best = score;
+  }
+  return best;
+}
+// --- the dialog
+const updDlg = $("updDlg"), updBox = $("updBox");
+let updDraft = null;                 // { list, book, table: { file, sheet, header, data }, keys, fields, prefix, report, message,
+                                     //   stats: WeakMap(update -> updStats) of the listed ones }
+const escA = (s) => esc(s).replace(/"/g, "&quot;");
+
+function suggestDraft() {
+  const d = updDraft, t = d.table;
+  const best = suggestKeys(t);
+  d.keys = best ? best.keys.map((k) => ({ col: k.col, attr: k.attr })) : [{ col: 0, attr: "" }];
+  d.report = best ? tx("Öneri: {keys} anahtarı yüklü modellerde {n} bileşenle eşleşiyor.", { keys: best.keys.map((k) => `${esc(t.header[k.col])} = ${esc(k.attr)}`).join(tx(" ve ")), n: best.comps }) : tx("Yüklü modellerde eşleşen değer bulunamadı: anahtarı elle seçin.");
+}
+async function openSheet(name) {
+  const d = updDraft;
+  const rows = (await d.book.rows(name)).filter((r) => r.some((c) => cellText(c)));
+  if (!rows.length) throw new Error(tx("sayfa boş"));
+  const width = Math.max(...rows.map((r) => r.length));
+  const count = new Map();
+  const header = Array.from({ length: width }, (_, i) => {
+    const h = cellText(rows[0][i]) || tx("Sütun {n}", { n: i + 1 });
+    count.set(h, (count.get(h) || 0) + 1);
+    return count.get(h) > 1 ? `${h} (${count.get(h)})` : h;
+  });
+  d.table = { file: d.book.name, sheet: name, header, data: rows.slice(1) };
+  d.fields = header.map((h, col) => ({ col, on: true }));
+  if (componentIds().length) suggestDraft();
+  else {
+    d.keys = [{ col: 0, attr: "" }];
+    d.report = tx("Model yüklü değil: anahtarı elle seçin (öneri ve test için önce model yükleyin).");
+  }
+}
+/** The update made from the dialog's table, or a message saying what is missing. */
+function draftUpdate() {
+  const d = updDraft, t = d.table;
+  const keys = d.keys.filter((k) => k.attr.trim());
+  const keyCols = new Set(keys.map((k) => k.col));
+  const fields = d.fields.filter((f) => f.on && !keyCols.has(f.col));
+  if (!keys.length) return tx("Anahtar için modeldeki özniteliği yazın.");
+  if (!fields.length) return tx("Eklenecek en az bir sütun seçin.");
+  const date = new Date();
+  return {
+    name: d.book.sheets.length > 1 ? `${t.file} · ${t.sheet}` : t.file, file: t.file, sheet: t.sheet,
+    date: `${date.toLocaleDateString("tr-TR")} ${date.toLocaleTimeString("tr-TR").slice(0, 5)}`,
+    prefix: cellText(d.prefix) || UPD_PREFIX,
+    keys: keys.map((k) => ({ column: t.header[k.col], attr: k.attr.trim() })),
+    fields: fields.map((f) => ({ column: t.header[f.col], attr: excelName(d.prefix, t.header[f.col]) })),
+    rows: t.data.map((r) => [...keys.map((k) => cellText(r[k.col])), ...fields.map((f) => cellText(r[f.col]))])
+      .filter((r) => r.slice(0, keys.length).every((c) => c)),
+  };
+}
+function reportOf(u) {
+  const st = updStats(u);
+  let html = tx("{rows} satır: {matched} anahtar yüklü modellerde {comps} bileşenle eşleşti", { rows: u.rows.length, matched: st.rows, comps: `<b>${st.comps}</b>` }) +
+    (st.unmatched.length ? tx(", {n} anahtar yüklü modellerde yok", { n: st.unmatched.length }) : "") +
+    (st.dup ? tx(", {n} satırın anahtarı tekrar ediyor (ilk satır kullanılır)", { n: `<b>${st.dup}</b>` }) : "") +
+    tx(". Bu bileşenlere {n} ayrı öznitelik eklenir ({fields}); modeldeki öznitelikler değişmez.", { n: u.fields.length,
+       fields: esc(u.fields.slice(0, 3).map((f) => f.attr).join(", ")) + (u.fields.length > 3 ? ", ..." : "") });
+  if (st.unmatched.length) html += `<details><summary class="hint">Eşleşmeyen anahtarlar</summary><div class="hint">${
+    st.unmatched.slice(0, 200).map(esc).join("<br>")}${st.unmatched.length > 200 ? "<br>..." : ""}</div></details>`;
+  return html;
+}
+function renderUpd() {
+  const d = updDraft, t = d.table;
+  const attrs = modelKeys().filter((k) => !updates.some((u) => u.fields.some((f) => f.attr === k)));   // the model's
+  const loaded = componentIds().length > 0;
+  const list = d.list.map((u, i) => {
+    if (loaded && !d.stats.has(u)) d.stats.set(u, updStats(u));
+    const st = d.stats.get(u);
+    return `<tr><td><b>${esc(u.name)}</b><div class="hint" title="${escA(u.fields.map((f) => `${f.column} → ${f.attr}`).join("\n"))}">
+        ${esc(u.keys.map((k) => `${k.column} = ${k.attr}`).join(tx(" ve ")))} ${tx(" · {n} sütun → ", { n: u.fields.length })}${esc(excelName(u.prefix, "..."))}
+        · ${tx("{n} satır", { n: u.rows.length })}${u.date ? " · " + esc(u.date) : ""}</div></td>
+      <td class="hint">${st ? tx("{n} bileşen", { n: st.comps }) : ""}</td>
+      <td><button data-up="${i}" title="Yukarı" ${i ? "" : "disabled"}>↑</button><button data-del="${i}" title="Listeden kaldır">×</button></td></tr>`;
+  }).join("");
+  let editor = "";
+  if (t) {
+    const keyCols = new Set(d.keys.map((k) => k.col));
+    const colOptions = (sel) => t.header.map((h, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>${esc(h)}</option>`).join("");
+    editor = `
+      <div class="sub">2. Anahtar <span class="hint">(Excel sütunu = modeldeki öznitelik; birden fazlaysa hepsi tutmalı)</span></div>
+      <table>${d.keys.map((k, i) => `<tr><td class="w"><select data-kcol="${i}">${colOptions(k.col)}</select></td><td>=</td>
+        <td class="w"><input type="text" list="updAttrs" data-kattr="${i}" value="${escA(k.attr)}" placeholder="modeldeki öznitelik"></td>
+        <td><button data-kdel="${i}" title="Anahtarı kaldır" ${d.keys.length > 1 ? "" : "disabled"}>×</button></td></tr>`).join("")}</table>
+      <div class="upd-row"><button id="updKeyAdd">+ Anahtar ekle</button>
+        <button id="updSuggest" title="Yüklü modellerle en çok bileşeni eşleştiren anahtarı önerir" ${loaded ? "" : "disabled"}>Öner</button></div>
+      <div class="sub">3. Eklenecek sütunlar <span class="hint">(her sütun ayrı bir öznitelik olur; modeldeki öznitelikler değişmez, boş hücre eklenmez)</span></div>
+      <div class="upd-row">Öznitelik öneki: <input type="text" id="updPrefix" value="${escA(d.prefix)}" style="width:12em">
+        <span class="hint">ör. ${esc(excelName(d.prefix, "Status"))}</span></div>
+      <div class="upd-list"><table>${d.fields.map((f, i) => keyCols.has(f.col) ? "" : `<tr>
+        <td class="w"><label><input type="checkbox" data-fon="${i}" ${f.on ? "checked" : ""}> ${esc(t.header[f.col])}</label></td><td>→</td>
+        <td class="w">${esc(excelName(d.prefix, t.header[f.col]))}</td></tr>`).join("")}</table></div>
+      <div class="upd-row"><button id="updAll">Hepsini seç</button><button id="updNone">Hiçbiri</button></div>
+      <div class="upd-report">${d.report || ""}</div>
+      <div class="upd-row"><button id="updTest" ${loaded ? "" : "disabled"}>Test et</button><button id="updAdd"><b>Listeye ekle</b></button></div>`;
+  }
+  updBox.innerHTML = `
+    <h2>Excel'den öznitelik ekle</h2>
+    <div class="hint">${tx("Excel tablosunun sütunları eşleşen bileşenlere <b>ayrı, geçici öznitelikler</b> olarak eklenir (ör. {example}); modeldeki öznitelikler ve .xkt dosyaları değişmez, tabloyu listeden kaldırınca Excel değerleri de kalkar.", { example: esc(excelName(UPD_PREFIX, "Status")) })}
+      ${!updServer ? tx("Sunucu yok: tablolar yalnız bu sayfada uygulanır.")
+        : updScope === "user" ? tx("Liste hesabınızda saklanır: yalnız siz görürsünüz, başka bir tarayıcıdan girince de gelir.")
+        : tx("Liste sunucuda saklanır, modeli açan herkes görür.")}</div>
+    <div class="sub">Excel tabloları <span class="hint">(yukarıdan aşağı uygulanır; aynı adlı öznitelikte sonraki geçerli)</span></div>
+    <div class="upd-list">${list ? `<table>${list}</table>` : '<span class="hint">Henüz yok.</span>'}</div>
+    <div class="sub">1. Excel dosyası <span class="hint">(.xlsx, .xlsm, .csv; ilk dolu satır başlık)</span></div>
+    <div class="upd-row"><input type="file" id="updFile" accept=".xlsx,.xlsm,.csv" hidden><button id="updPick">${tx("Dosya seç...")}</button>${t ? "" : `<span class="hint">${tx("Seçilen dosya yok")}</span>`}
+      ${d.book && d.book.sheets.length > 1 ? `${tx("Sayfa:")} <select id="updSheet" style="width:auto">${d.book.sheets.map((n) =>
+        `<option ${t && n === t.sheet ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` : ""}
+      ${t ? `<span class="hint">${tx("{file}: {rows} satır, {cols} sütun", { file: esc(t.file), rows: t.data.length, cols: t.header.length })}</span>` : ""}</div>
+    ${editor}
+    <datalist id="updAttrs">${attrs.map((k) => `<option value="${escA(k)}">`).join("")}</datalist>
+    <div class="hd-bar"><span class="hint">${esc(d.message || "")}</span><span style="flex:1"></span>
+      <button id="updCancel">İptal</button><button id="updSave"><b>${!updServer ? tx("Uygula") : updScope === "user" ? tx("Kaydet (hesabıma)") : tx("Kaydet (sunucuya)")}</b></button></div>`;
+  wireUpd();
+}
+function wireUpd() {
+  const d = updDraft;
+  const on = (sel, ev, fn) => updBox.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
+  const fail = (e) => { d.message = tx("Okunamadı: ") + (e.message || e); renderUpd(); };
+  on("#updPick", "click", () => updBox.querySelector("#updFile").click());
+  on("#updFile", "change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    d.message = "Okunuyor...";
+    try {
+      d.book = await readTableFile(file);
+      await openSheet(d.book.sheets[0]);
+      d.message = "";
+      renderUpd();
+    } catch (err) { d.book = null; d.table = null; fail(err); }
+  });
+  on("#updSheet", "change", async (e) => {
+    try { await openSheet(e.target.value); renderUpd(); } catch (err) { fail(err); }
+  });
+  on("[data-del]", "click", (e) => { d.list.splice(Number(e.currentTarget.dataset.del), 1); renderUpd(); });
+  on("[data-up]", "click", (e) => {
+    const i = Number(e.currentTarget.dataset.up);
+    [d.list[i - 1], d.list[i]] = [d.list[i], d.list[i - 1]];
+    renderUpd();
+  });
+  on("[data-kcol]", "change", (e) => { d.keys[Number(e.target.dataset.kcol)].col = Number(e.target.value); renderUpd(); });
+  on("[data-kattr]", "change", (e) => { d.keys[Number(e.target.dataset.kattr)].attr = e.target.value; });
+  on("[data-kdel]", "click", (e) => { d.keys.splice(Number(e.currentTarget.dataset.kdel), 1); renderUpd(); });
+  on("[data-fon]", "change", (e) => { d.fields[Number(e.target.dataset.fon)].on = e.target.checked; });
+  on("#updPrefix", "change", (e) => { d.prefix = e.target.value; renderUpd(); });
+  on("#updKeyAdd", "click", () => { d.keys.push({ col: 0, attr: "" }); renderUpd(); });
+  on("#updSuggest", "click", () => { suggestDraft(); renderUpd(); });
+  on("#updAll", "click", () => { d.fields.forEach((f) => { f.on = true; }); renderUpd(); });
+  on("#updNone", "click", () => { d.fields.forEach((f) => { f.on = false; }); renderUpd(); });
+  on("#updTest", "click", () => {
+    const u = draftUpdate();
+    d.report = typeof u === "string" ? esc(u) : reportOf(u);
+    renderUpd();
+  });
+  on("#updAdd", "click", () => {
+    const u = draftUpdate();
+    if (typeof u === "string") { d.message = u; renderUpd(); return; }
+    d.list.push(u);
+    Object.assign(d, { book: null, table: null, report: "",
+                       message: tx("{name} listeye eklendi; {next}.", { name: u.name, next: updServer ? tx("sunucuya yazmak için Kaydet") : tx("Uygula") }) });
+    renderUpd();
+  });
+  on("#updCancel", "click", () => { updDlg.hidden = true; });
+  on("#updSave", "click", saveUpd);
+}
+/** Adds a table still being edited to the list first; false (with the message shown) when it is not complete. */
+function takeDraft() {
+  const d = updDraft;
+  if (!d.table) return true;
+  const u = draftUpdate();
+  if (typeof u === "string") { d.message = u; renderUpd(); return false; }
+  d.list.push(u);
+  d.book = d.table = null;
+  d.report = "";
+  return true;
+}
+async function saveUpd() {
+  const d = updDraft;
+  if (!takeDraft()) return;
+  let list = d.list;
+  if (updServer) {
+    d.message = tx("Kaydediliyor...");
+    renderUpd();
+    try {
+      const resp = await fetch("api/updates", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ updates: list }) });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || (resp.status === 413 ? tx("tablo çok büyük") : "HTTP " + resp.status));
+      list = data.updates;
+    } catch (e) { d.message = tx("Kaydedilemedi: ") + e.message; renderUpd(); return; }
+  }
+  setUpdates(list);
+  updatesChanged();
+  updDlg.hidden = true;
+  status(list.length ? tx("{n} Excel tablosunun öznitelikleri eklendi.", { n: list.length }) : tx("Excel öznitelikleri kaldırıldı."));
+}
+$("attrUpd").onclick = () => {
+  updDraft = { list: updates.slice(), book: null, table: null, keys: [], fields: [], prefix: UPD_PREFIX, report: "", message: "",
+               stats: new WeakMap() };
+  renderUpd();
+  updDlg.hidden = false;
+};
+
+// ----------------------------------------------------------------------------------------------- models
+const models = new Map();            // id -> loaded model
+function loadModel(id, src, name) {
+  modelNames.set(id, name || decodeURIComponent(String(src).split("/").pop()).replace(/\.xkt$/i, ""));
+  return new Promise((resolve) => {
+    const model = loader.load({ id, src, edges: edgesOn, saoEnabled: false, globalizeObjectIds: true });
+    models.set(id, model);
+    model.on("loaded", () => { reapplyColors(); if (xrayOthers) showSelection(); resolve(true); });
+    model.on("error", (msg) => { models.delete(id); status(tx("Yüklenemedi: ") + msg); resolve(false); });
+  });
+}
+
+// loading progress: a ring with the percentage in the middle of the view and "done / total ....... file" under it.
+// A file counts by its size: 90 % for the download (progress of the request), 10 % when xeokit has built it.
+// files: src -> { name, bytes, got, built }; eta: estimated seconds left at time etaAt
+const job = { files: new Map(), done: 0, total: 0, current: "", pct: 0, start: 0, eta: null, etaAt: 0 };
+function loadProgress(src, loaded, total) {
+  const f = job.files.get(src);
+  if (!f) return;
+  if (total) f.bytes = total;
+  f.got = Math.min(loaded, f.bytes || loaded);
+  job.current = f.name;
+  showProgress();
+}
+function showProgress() {
+  let all = 0, part = 0;
+  for (const f of job.files.values()) {
+    const size = Math.max(f.bytes, 1);
+    all += size;
+    part += size * (f.built ? 1 : 0.9 * Math.min(f.got / size, 1));
+  }
+  const pct = job.pct = Math.max(job.pct, all ? Math.floor((100 * part) / all) : 0);   // never goes back
+  // remaining time from the speed so far (smoothed); the countdown below runs down between the updates
+  const fraction = all ? part / all : 0;
+  const elapsed = (performance.now() - job.start) / 1000;
+  if (fraction >= 0.02 && fraction < 1 && elapsed >= 1) {
+    const estimate = (elapsed * (1 - fraction)) / fraction;
+    const now = performance.now();
+    const running = job.eta == null ? estimate : Math.max(job.eta - (now - job.etaAt) / 1000, 0);
+    job.eta = job.eta == null ? estimate : 0.7 * running + 0.3 * estimate;
+    job.etaAt = now;
+  }
+  $("loadPct").textContent = pct + "%";
+  $("loadArc").style.strokeDashoffset = String(100 - pct);
+  $("loadText").textContent = `${job.done} / ${job.total} ....... ${job.current}`;
+}
+// loads [{ id, src, name, bytes }] three at a time with the progress shown; resolves when all are done
+async function loadMany(list) {
+  if (!list.length) return;
+  job.files.clear();
+  for (const it of list) job.files.set(it.src, { name: it.name, bytes: it.bytes || 0, got: 0, built: false });
+  Object.assign(job, { done: 0, total: list.length, current: list[0].name, pct: 0, start: performance.now(),
+                       eta: null, etaAt: 0 });
+  $("loadBox").hidden = false;
+  showProgress();
+  const countdown = () => {
+    if (job.eta == null) { $("loadEta").textContent = tx("Kalan süre hesaplanıyor..."); return; }
+    const left = Math.max(Math.ceil(job.eta - (performance.now() - job.etaAt) / 1000), 0);
+    const mm = Math.floor(left / 60), ss = left % 60;
+    $("loadEta").textContent = tx("Tahmini kalan süre: {time}", { time: (mm > 0 ? mm + tx(" dk ") : "") + String(ss).padStart(mm > 0 ? 2 : 1, "0") + tx(" sn") });
+  };
+  countdown();
+  const ticker = setInterval(countdown, 250);
+  const queue = [...list];
+  const worker = async () => {
+    for (let it = queue.shift(); it; it = queue.shift()) {
+      job.current = it.name;
+      showProgress();
+      await loadModel(it.id, it.src, it.name);
+      job.files.get(it.src).built = true;
+      job.done++;
+      showProgress();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  clearInterval(ticker);
+  $("loadBox").hidden = true;
+}
+const summary = () => status(tx("{n} dosya, {m} eleman", { n: models.size, m: Object.keys(scene.objects).length }));
+
+// ------------------------------------------------------------------------------- folder tree (server)
+const items = new Map();             // id -> item
+const picked = new Set();            // file ids ticked in the tree
+const folderBoxes = [];              // { box, ids }
+const mb = (b) => (b / 1048576 >= 1 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
+const collectIds = (node) => [...node.items.map((i) => i.id), ...node.folders.flatMap(collectIds)];
+const fileItem = (id) => ({ id, src: items.get(id).src || "api/xkt/" + id, name: items.get(id).name, bytes: items.get(id).bytes });
+
+/** Section box around the files `ids` (a file, or every file of a folder): the ones not loaded yet are ticked and
+ *  loaded first (the loaded ones stay); then the box takes the space all their components fill. */
+async function sectionFiles(ids, label) {
+  const missing = ids.filter((id) => !models.has(id));
+  if (missing.length > 200 && !confirm(tx("{n} dosya yüklenecek ({size}); bu, tarayıcının belleğini çok artırabilir. Devam edilsin mi?", { n: missing.length, size: mb(missing.reduce((s, id) => s + (items.get(id)?.bytes || 0), 0)) }))) return;
+  if (missing.length) {
+    for (const id of missing) picked.add(id);
+    refreshChecks();
+    status(tx("{n} dosya yükleniyor...", { n: missing.length }));
+    await loadMany(missing.map(fileItem));
+    summary();
+    buildTree();
+  }
+  // every object the files draw, also from models without metadata (a structure model may be one object, no attributes)
+  const comps = ids.flatMap((id) => (models.has(id) ? Object.keys(models.get(id).objects) : []));
+  if (!comps.length) { status(tx("{label}: yüklü nesne yok (dosya yüklenemedi mi?).", { label })); return; }
+  sectionBox(comps, label);
+}
+// the icon is one CSS mask for all the buttons (a tree may hold thousands of files: no SVG element per row)
+$("tree").style.setProperty("--cut-icon", `url("data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" ` +
+  `stroke-linecap="round" stroke-linejoin="round">${ICONS.cutBox}</svg>`)}")`);
+function cutButton(ids, label, title) {
+  const b = document.createElement("button");
+  b.className = "cut";
+  b.title = title;
+  b.addEventListener("mousedown", (e) => e.stopPropagation());
+  b.onclick = (e) => {                          // inside a <summary> / <label>: must not open the folder or tick the box
+    e.preventDefault();
+    e.stopPropagation();
+    sectionFiles(ids, label);
+  };
+  return b;
+}
+
+function renderNode(node, parent, depth) {
+  for (const f of node.folders) {
+    const d = document.createElement("details");
+    d.open = depth < 1;
+    const s = document.createElement("summary");
+    const ids = collectIds(f);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    folderBoxes.push({ box, ids });
+    box.onchange = () => { for (const id of ids) (box.checked ? picked.add(id) : picked.delete(id)); refreshChecks(); };
+    box.onclick = (e) => e.stopPropagation();
+    const label = document.createElement("span");
+    label.innerHTML = ` ${esc(f.name)} <span class="n">(${f.count} · ${mb(f.bytes)})</span>`;
+    s.append(cutButton(ids, f.name, tx("Kesit kutusu: bu klasördeki {n} dosyanın kapladığı alan (yüklü olmayanlar yüklenir)", { n: f.count })), box, label);
+    d.appendChild(s);
+    renderNode(f, d, depth + 1);
+    parent.appendChild(d);
+  }
+  for (const it of node.items) {
+    items.set(it.id, it);
+    const row = document.createElement("div");
+    row.className = "item";
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.id = it.id;
+    box.onchange = () => { (box.checked ? picked.add(it.id) : picked.delete(it.id)); refreshChecks(); };
+    label.append(box, document.createTextNode(` ${it.name} `));
+    label.insertAdjacentHTML("beforeend", `<span class="n">${mb(it.bytes)}</span>`);
+    row.append(cutButton([it.id], it.name, tx("Kesit kutusu: bu dosyanın kapladığı alan (yüklü değilse yüklenir)")), label);
+    parent.appendChild(row);
+  }
+}
+function refreshChecks() {
+  for (const { box, ids } of folderBoxes) {
+    const n = ids.filter((id) => picked.has(id)).length;
+    box.checked = n === ids.length && n > 0;
+    box.indeterminate = n > 0 && n < ids.length;
+  }
+  for (const box of $("tree").querySelectorAll("input[data-id]")) box.checked = picked.has(box.dataset.id);
+  const bytes = [...picked].reduce((s, id) => s + (items.get(id)?.bytes || 0), 0);
+  $("selInfo").textContent = picked.size ? tx("{n} dosya seçili ({size})", { n: picked.size, size: mb(bytes) }) : tx("Dosya seçin.");
+}
+async function loadSelected() {
+  for (const [id, model] of [...models]) if (!picked.has(id)) { model.destroy(); models.delete(id); }
+  setSelection([]);
+  const fresh = [...picked].filter((id) => !models.has(id));
+  if (fresh.length) status(tx("{n} dosya yükleniyor...", { n: fresh.length }));
+  await loadMany(fresh.map(fileItem));
+  summary();
+  buildTree();
+  if (fresh.length) fit();
+}
+
+// ------------------------------------------------------------------------------------ sharing (database)
+// With the database (the user logged in: api/me) "Paylaş" stores what the page shows under a random token on the
+// server and gives the link /?share=<token>; the owner passes the link on by e-mail or a messenger, there is no list
+// of shares anywhere.  A page opened with ?share=<token> loads the files of the view and applies its grouping, colours,
+// hidden components, selection and camera.  The browser's own grouping choice (GROUP_KEY) is not changed by it.
+const me = await get("api/me");
+function showUser() {
+  $("logout").dataset.tip = tx("Çıkış ({name})", { name: me.displayName || me.username });
+  $("logout").setAttribute("aria-label", $("logout").dataset.tip);
+}
+if (me) {
+  for (const id of ["shareSep", "share", "logout", "account"]) $(id).hidden = false;
+  showUser();
+}
+// the user's own account (top left): name, e-mail address and, with the current password, a new password
+const accDlg = $("accDlg");
+$("account").onclick = () => {
+  $("accUser").value = me.username;
+  $("accName").value = me.displayName || "";
+  $("accMail").value = me.email || "";
+  for (const id of ["accNew", "accNew2", "accOld"]) $(id).value = "";
+  $("accMsg").textContent = "";
+  accDlg.hidden = false;
+  $("accName").focus();
+};
+$("accCancel").onclick = () => { accDlg.hidden = true; };
+$("accSave").onclick = async () => {
+  const body = { displayName: $("accName").value.trim(), email: $("accMail").value.trim() };
+  const fresh = $("accNew").value;
+  if (fresh || $("accNew2").value || $("accOld").value) {
+    if (fresh.length < 6) { $("accMsg").textContent = tx("Yeni parola en az 6 karakter olmalı."); return; }
+    if (fresh !== $("accNew2").value) { $("accMsg").textContent = tx("Yeni parolalar aynı değil."); return; }
+    if (!$("accOld").value) { $("accMsg").textContent = tx("Mevcut parolanızı yazın."); return; }
+    Object.assign(body, { newPassword: fresh, password: $("accOld").value });
+  }
+  $("accSave").disabled = true;
+  try {
+    const resp = await fetch("api/account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    Object.assign(me, data);
+    showUser();
+    accDlg.hidden = true;
+    status(body.newPassword ? tx("Hesap bilgileri ve parola güncellendi.") : tx("Hesap bilgileri güncellendi."));
+  } catch (e) {
+    $("accMsg").textContent = tx("Kaydedilemedi: ") + e.message;
+  }
+  $("accSave").disabled = false;
+};
+/** What the page shows now, in the shape the server stores (see cleanView in server.mjs). */
+function captureView() {
+  const colors = {};
+  for (const [id, hex] of sessionColors) if (scene.objects[id]) (colors[hex] ||= []).push(id);
+  const cam = viewer.camera;
+  return { files: [...models.keys()], levels, colors,
+           hidden: scene.objectIds.filter((id) => !scene.objects[id].visible),
+           selected: [...picked3d], xray: xrayOthers,
+           camera: { eye: [...cam.eye], look: [...cam.look], up: [...cam.up], projection: cam.projection } };
+}
+const shareDlg = $("shareDlg");
+$("share").onclick = () => {
+  $("shareName").value = "";
+  $("shareLink").value = "";
+  $("shareLinkRow").hidden = true;
+  $("shareMake").hidden = false;
+  $("shareMsg").textContent = models.size ? tx("{n} dosya, {m} eleman paylaşılacak.", { n: models.size, m: Object.keys(scene.objects).length })
+                                          : tx("Önce dosya yükleyin.");
+  shareDlg.hidden = false;
+  $("shareName").focus();
+};
+$("shareClose").onclick = () => { shareDlg.hidden = true; };
+$("shareMake").onclick = async () => {
+  if (!models.size) { $("shareMsg").textContent = tx("Önce dosya yükleyin."); return; }
+  $("shareMake").disabled = true;
+  $("shareMsg").textContent = tx("Kaydediliyor...");
+  try {
+    const resp = await fetch("api/share", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify({ name: $("shareName").value.trim(), view: captureView() }) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    $("shareLink").value = new URL(data.url, location.href).href;
+    $("shareLinkRow").hidden = false;
+    $("shareMake").hidden = true;
+    $("shareMsg").textContent = tx("\"{name}\" kaydedildi. Bağlantıyı kopyalayıp gönderin.", { name: data.name });
+    $("shareLink").select();
+  } catch (e) {
+    $("shareMsg").textContent = tx("Paylaşılamadı: ") + e.message;
+  }
+  $("shareMake").disabled = false;
+};
+$("shareCopy").onclick = async () => {
+  const link = $("shareLink").value;
+  try { await navigator.clipboard.writeText(link); $("shareMsg").textContent = tx("Bağlantı kopyalandı."); }
+  catch { $("shareLink").select(); $("shareMsg").textContent = tx("Kopyalanamadı: bağlantıyı seçip Ctrl+C ile kopyalayın."); }
+};
+$("logout").onclick = async () => {
+  await fetch("api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+  location.replace("login");
+};
+/** Opens the shared view `s` ({ name, owner, createdAt, view }, null when the link is unknown): the files it lists
+ *  are loaded like ticked files, then its state is applied. */
+async function openShared(s) {
+  if (!s || !s.view) { status(tx("Paylaşılan görünüm bulunamadı: bağlantı yanlış ya da silinmiş.")); return; }
+  const v = s.view;
+  const files = v.files.filter((id) => items.has(id));
+  if (!files.length) { status(tx("Paylaşılan görünüm \"{name}\": dosyaları artık sunucuda yok.", { name: s.name })); return; }
+  if (Array.isArray(v.levels)) levels = v.levels;          // this page only; the browser keeps its own choice
+  for (const id of files) picked.add(id);
+  refreshChecks();
+  status(tx("Paylaşılan görünüm yükleniyor: {name}", { name: s.name }));
+  await loadMany(files.map(fileItem));
+  buildTree();
+  for (const [hex, ids] of Object.entries(v.colors || {})) {
+    const present = ids.filter((id) => scene.objects[id]);
+    if (present.length) colorGroup(present, hex);
+  }
+  const hidden = (v.hidden || []).filter((id) => scene.objects[id]);
+  if (hidden.length) scene.setObjectsVisible(hidden, false);
+  xrayOthers = v.xray === true;
+  setSelection(v.selected || []);
+  refreshTreeChecks();
+  if (v.camera) {
+    viewer.camera.projection = v.camera.projection;
+    $("ortho").classList.toggle("on", viewer.camera.projection === "ortho");
+    viewer.camera.look = v.camera.look;
+    viewer.camera.eye = v.camera.eye;
+    viewer.camera.up = v.camera.up;
+  } else fit();
+  const when = s.createdAt ? new Date(s.createdAt).toLocaleDateString("tr-TR") : "";
+  status(tx("Paylaşılan görünüm: {name} ({who}) · {n} dosya, {m} eleman", { name: s.name, who: s.owner + (when ? ", " + when : ""), n: models.size, m: Object.keys(scene.objects).length }) + (files.length < v.files.length ? tx(" · bazı dosyalar artık sunucuda yok") : ""));
+}
+
+if (tree) {
+  $("files").hidden = false;
+  renderNode(tree, $("tree"), 0);
+  refreshChecks();
+  $("loadSel").onclick = loadSelected;
+  $("allSel").onclick = () => { for (const id of items.keys()) picked.add(id); refreshChecks(); };
+  $("clearSel").onclick = () => { picked.clear(); refreshChecks(); };
+  if (q.get("share")) await openShared(await get("api/share/" + encodeURIComponent(q.get("share"))));
+  else if (!tree.count) status(tx("Klasörde .xkt dosyası yok."));
+  else if (tree.count === 1) { picked.add([...items.keys()][0]); refreshChecks(); await loadSelected(); }
+  else status(tx("{n} dosya listelendi: dosya seçin ve 'Seçilenleri yükle'ye basın.", { n: tree.count }));
+} else {
+  const files = cfg.xkts || [];
+  if (!files.length) status(tx("Model listesi alınamadı: sayfa XKT sunucusundan (start.bat / start.sh) açılmalı ya da ") +
+                            tx("paket yeniden oluşturulmalı (statik web sunucusu için viewer/models.json gerekir)."));
+  await loadMany(files.map((src, i) => ({ id: "m" + i, src,
+    name: decodeURIComponent(String(src).split("/").pop()).replace(/\.xkt$/i, ""), bytes: 0 })));
+  if (files.length) { summary(); buildTree(); fit(); }
+}
+window.__xkt = { viewer, sessionColors, palette: () => palette, background: () => background, updates: () => updates, attributesOf, readTableFile, loader, models, sections, distances, angles, setSelection, setMode, picked3d, buildTree };
+</script>
+</body>
+</html>

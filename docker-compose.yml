@@ -1,0 +1,27 @@
+# XKT viewer database: PostgreSQL in Docker.
+#   docker compose up -d          start (the schema in db/init/ is created on the first start, empty volume)
+#   docker compose down           stop (data stays in the xkt-pgdata volume);  down -v  removes the data too
+# Password: POSTGRES_PASSWORD in .env (next to this file).  Host port 5433 (5432 is taken by another container).
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: xkt-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: httpdjcp1_xkt
+      POSTGRES_USER: httpdjcp1_xkt
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      TZ: Europe/Istanbul
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - xkt-pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U httpdjcp1_xkt -d httpdjcp1_xkt"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  xkt-pgdata:
