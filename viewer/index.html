@@ -311,6 +311,8 @@
   </div>
 </div>
 <script type="module">
+import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
+import { ADDIN_ID } from "./addin/addin-logic.mjs";
 const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
 XKT.applyI18n();
 if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) for (const node of m.addedNodes) if (node.nodeType === 1) XKT.applyI18n(node); })
@@ -1078,92 +1080,15 @@ $("propsCfg").onclick = () => openFieldDialog({
 
 // ------------------------------------------------------------------------------- export to Excel
 // Right click → "Excel'e aktar": the selected components as a one-sheet .xlsx, one row per component and one
-// column per ticked attribute.  Written in the browser the way the reader above reads it: a zip of XML parts
-// (deflate-raw), inline strings, no library.
+// column per ticked attribute.  Written in the browser by lib/xlsx-write.mjs (a zip of XML parts, no library).  With a
+// server the workbook can also carry the Excel add-in: "yan yükleme" adds the Ayarlar sheet (the server address the
+// task pane reads), "katalog" also the parts that open the task pane from the shared-folder catalog (addin.store).
 const xlsDlg = document.createElement("div");
 xlsDlg.id = "xlsDlg";
 xlsDlg.hidden = true;
 document.body.append(xlsDlg);
 let xlsChosen = null;                // the column keys ticked last time (this page); null: everything
-const xmlEsc = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
-  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-function cellRef(col, row) {
-  let s = "";
-  for (let n = col + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s + row;
-}
-/** A cell: numbers (or strings that are exactly a number) as numeric cells, everything else as inline text. */
-function cellXml(v, col, row) {
-  if (v === "" || v == null) return "";
-  const n = typeof v === "number" ? v
-    : typeof v === "string" && v.trim() !== "" && String(Number(v)) === v.trim() ? Number(v) : NaN;
-  return Number.isFinite(n) ? `<c r="${cellRef(col, row)}"><v>${n}</v></c>`
-    : `<c r="${cellRef(col, row)}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
-}
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
-  return t;
-})();
-function crc32(u8) {
-  let c = 0xffffffff;
-  for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-/** [[name, text], ...] -> a zip (deflated entries) as a Blob. */
-async function zipParts(parts) {
-  const enc = new TextEncoder(), chunks = [], central = [];
-  const d = new Date();
-  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
-  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
-  const header = (f, isCentral) => {
-    const b = new DataView(new ArrayBuffer(isCentral ? 46 : 30));
-    let i = 0;
-    const u16 = (v) => { b.setUint16(i, v, true); i += 2; };
-    const u32 = (v) => { b.setUint32(i, v, true); i += 4; };
-    u32(isCentral ? 0x02014b50 : 0x04034b50);
-    if (isCentral) u16(20);
-    u16(20); u16(0x0800); u16(8); u16(dosTime); u16(dosDate);
-    u32(f.crc); u32(f.data.length); u32(f.size); u16(f.name.length); u16(0);
-    if (isCentral) { u16(0); u16(0); u16(0); u32(0); u32(f.offset); }
-    return b.buffer;
-  };
-  let offset = 0;
-  for (const [name, text] of parts) {
-    const raw = enc.encode(text);
-    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"));
-    const f = { name: enc.encode(name), data: new Uint8Array(await new Response(stream).arrayBuffer()), size: raw.length, crc: crc32(raw), offset };
-    chunks.push(header(f, false), f.name, f.data);
-    offset += 30 + f.name.length + f.data.length;
-    central.push(f);
-  }
-  const dirStart = offset;
-  for (const f of central) { chunks.push(header(f, true), f.name); offset += 46 + f.name.length; }
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, central.length, true);
-  end.setUint16(10, central.length, true);
-  end.setUint32(12, offset - dirStart, true);
-  end.setUint32(16, dirStart, true);
-  chunks.push(end.buffer);
-  return new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-}
-/** rows: [[cell, ...], ...] (the first row is the header) -> a one-sheet .xlsx Blob. */
-function xlsxBlob(rows, sheetName) {
-  const widths = rows[0].map((_, c) => Math.min(60, Math.max(8, ...rows.map((r) => String(r[c] ?? "").length + 2))));
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${
-    widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${
-    rows.map((cells, r) => `<row r="${r + 1}">${cells.map((v, c) => cellXml(v, c, r + 1)).join("")}</row>`).join("")}</sheetData></worksheet>`;
-  const name = xmlEsc(String(sheetName).replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet1");
-  return zipParts([
-    ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
-    ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
-    ["xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
-    ["xl/worksheets/sheet1.xml", sheet],
-  ]);
-}
+let xlsAddin = "sideload";           // the add-in choice last time: "none" | "catalog" | "sideload"
 /** The columns the selected components can be exported with: the fixed ones (id, name, file, pipeline, type),
  *  then every attribute any of them has (the model's and the ones added from Excel); `filled`: how many of the
  *  components have a value. */
@@ -1186,8 +1111,15 @@ function openXlsDialog(ids) {
   const cols = xlsColumns(ids);
   const chosen = new Set(xlsChosen ? cols.filter((c) => xlsChosen.has(c.key)).map((c) => c.key) : cols.map((c) => c.key));
   let message = "", q = "";
+  const store = (settingsApi && settingsApi.addin && settingsApi.addin.store) || "";
+  if (xlsAddin === "catalog" && !store) xlsAddin = "sideload";
   const render = () => {
     const shown = cols.filter((c) => !q || c.label.toLowerCase().includes(q));
+    const addinRow = !settingsApi ? "" : `<div class="upd-row">${tx("Eklenti:")} <select id="xlsAddin" style="width:auto">
+          <option value="none" ${xlsAddin === "none" ? "selected" : ""}>${tx("yok")}</option>
+          <option value="catalog" ${xlsAddin === "catalog" ? "selected" : ""} ${store ? "" : `disabled title="${escA(tx("Katalog yolu ayarlı değil (sunucu ayarı addin.store)"))}"`}>${tx("katalog")}</option>
+          <option value="sideload" ${xlsAddin === "sideload" ? "selected" : ""}>${tx("yan yükleme")}</option></select>
+          <span class="hint">${tx("Excel eklentisi bu sunucuya bağlansın diye Ayarlar sayfası eklenir; katalogda bölme kendiliğinden açılır.")}</span></div>`;
     xlsDlg.innerHTML = `
       <div class="hd-box" style="width:min(520px,94vw)">
         <h2>${tx("Excel'e aktar")}</h2>
@@ -1198,6 +1130,7 @@ function openXlsDialog(ids) {
             <input type="checkbox" data-key="${escA(c.key)}" ${chosen.has(c.key) ? "checked" : ""}>
             <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(c.label)}</span>
             <span class="hint">${tx("{n} dolu", { n: c.filled })}</span></label>`).join("") || `<span class="hint">${tx("Öznitelik yok.")}</span>`}</div>
+        ${addinRow}
         <div class="hd-bar">
           <button id="xlsSave" ${chosen.size ? "" : "disabled"}><b>${tx("İndir (.xlsx)")}</b></button>
           <button id="xlsClose">${tx("Kapat")}</button>
@@ -1219,12 +1152,18 @@ function openXlsDialog(ids) {
     xlsDlg.querySelector("#xlsAll").onclick = () => { shown.forEach((c) => chosen.add(c.key)); render(); };
     xlsDlg.querySelector("#xlsNone").onclick = () => { shown.forEach((c) => chosen.delete(c.key)); render(); };
     xlsDlg.querySelector("#xlsClose").onclick = () => { xlsDlg.hidden = true; };
+    const addinSel = xlsDlg.querySelector("#xlsAddin");
+    if (addinSel) addinSel.onchange = () => { xlsAddin = addinSel.value; };
     xlsDlg.querySelector("#xlsSave").onclick = async () => {
       const picked = cols.filter((c) => chosen.has(c.key));
       xlsChosen = new Set(chosen);
       try {
         const rows = [picked.map((c) => c.label), ...ids.map((id) => picked.map((c) => c.get(id)))];
-        const blob = await xlsxBlob(rows, tx("Öznitelikler"));
+        const addin = settingsApi ? xlsAddin : "none";
+        const blob = await xlsxBlob({
+          sheets: [{ name: tx("Öznitelikler"), rows }, ...(addin === "none" ? [] : [settingsSheet(location.origin)])],
+          ...(addin === "catalog" ? addinParts({ store, manifestId: ADDIN_ID }) : {}),
+        });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = `${tx("secili-oznitelikler")}-${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -2143,13 +2082,35 @@ function renderUpd() {
       ${t ? `<span class="hint">${tx("{file}: {rows} satır, {cols} sütun", { file: esc(t.file), rows: t.data.length, cols: t.header.length })}</span>` : ""}</div>
     ${editor}
     <datalist id="updAttrs">${attrs.map((k) => `<option value="${escA(k)}">`).join("")}</datalist>
-    <div class="hd-bar"><span class="hint">${esc(d.message || "")}</span><span style="flex:1"></span>
+    <div class="hd-bar">${updServer ? templateButtons() : ""}<span class="hint">${esc(d.message || "")}</span><span style="flex:1"></span>
       <button id="updCancel">İptal</button><button id="updSave"><b>${!updServer ? tx("Uygula") : updScope === "user" ? tx("Kaydet (hesabıma)") : tx("Kaydet (sunucuya)")}</b></button></div>`;
   wireUpd();
+}
+/** The Excel add-in templates (server only): an empty "Veri" sheet headed by the key attributes plus the Ayarlar sheet;
+ *  the catalog one also opens the task pane by itself (needs the server setting addin.store). */
+function templateButtons() {
+  const store = settingsApi && settingsApi.addin && settingsApi.addin.store;
+  return `<button id="updTplCatalog" ${store ? `title="${escA(tx("Excel eklentisinin bölmesi katalogdan kendiliğinden açılır"))}"`
+      : `disabled title="${escA(tx("Katalog yolu ayarlı değil (sunucu ayarı addin.store)"))}"`}>${tx("Şablon (katalog)")}</button>
+    <button id="updTplSideload" title="${escA(tx("Excel eklentisi yan yüklenmiş olmalı; şablon sunucu adresini taşır"))}">${tx("Şablon (yan yükleme)")}</button>`;
+}
+async function downloadTemplate(mode) {
+  const d = updDraft;
+  try {
+    const resp = await fetch("api/template.xlsx?mode=" + mode);
+    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || "HTTP " + resp.status);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await resp.blob());
+    a.download = mode === "catalog" ? "model-sablon-katalog.xlsx" : "model-sablon.xlsx";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch (e) { d.message = tx("İndirilemedi: ") + (e.message || e); renderUpd(); }
 }
 function wireUpd() {
   const d = updDraft;
   const on = (sel, ev, fn) => updBox.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
+  on("#updTplCatalog", "click", () => downloadTemplate("catalog"));
+  on("#updTplSideload", "click", () => downloadTemplate("sideload"));
   const fail = (e) => { d.message = tx("Okunamadı: ") + (e.message || e); renderUpd(); };
   on("#updPick", "click", () => updBox.querySelector("#updFile").click());
   on("#updFile", "change", async (e) => {

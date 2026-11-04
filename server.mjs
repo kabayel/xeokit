@@ -22,7 +22,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
@@ -65,6 +65,10 @@ if (user && !password) {
   console.error("--user needs a password (--password or PYIVIEWCAD_WEB_PASSWORD)");
   process.exit(2);
 }
+// the page folder also holds the .xlsx writer and the add-in id, shared with the browser (the Excel add-in templates)
+const { xlsxBlob, addinParts, settingsSheet } = await import(pathToFileURL(path.join(pageDir, "lib", "xlsx-write.mjs")).href);
+const { ADDIN_ID } = await import(pathToFileURL(path.join(pageDir, "addin", "addin-logic.mjs")).href);
+const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
@@ -463,6 +467,14 @@ function cleanKeyAttributes(list) {
   if (!names.length) throw Object.assign(new Error("keyAttributes needs at least one name"), { status: 400 });
   return names;
 }
+/** The Excel add-in: { store } is the shared-folder catalog (a UNC path such as \\server\addins) the catalog
+ *  template points Excel at; trimmed, at most 255 characters, may be empty (no catalog: sideload templates only). */
+function cleanAddin(v) {
+  const store = v.store ?? "";
+  if (typeof store !== "string" || store.trim().length > 255)
+    throw Object.assign(new Error("addin.store: metin, en çok 255 karakter"), { status: 400 });
+  return { store: store.trim() };
+}
 function cleanPalette(list) {
   return list.slice(0, 200)
     .map((c) => ({ name: String(c?.name ?? "").trim().slice(0, 80), color: String(c?.color ?? "").trim().toLowerCase() }))
@@ -473,6 +485,7 @@ const SETTING_PARTS = {
   panel: { given: (v) => !!v && typeof v === "object" && !Array.isArray(v), clean: cleanFields },
   palette: { given: Array.isArray, clean: cleanPalette },
   keyAttributes: { given: Array.isArray, clean: cleanKeyAttributes },
+  addin: { given: (v) => !!v && typeof v === "object" && !Array.isArray(v), clean: cleanAddin },
 };
 function cleanSettings(body, saved) {
   const out = {};
@@ -481,7 +494,7 @@ function cleanSettings(body, saved) {
     else if (given(saved?.[part])) out[part] = clean(saved[part]);
   }
   if (!Object.entries(SETTING_PARTS).some(([part, { given }]) => given(body?.[part])))
-    throw Object.assign(new Error("tooltip, panel or palette settings expected"), { status: 400 });
+    throw Object.assign(new Error("tooltip, panel, palette, keyAttributes or addin settings expected"), { status: 400 });
   if (out.tooltip) delete out.tooltip.more;
   return out;
 }
@@ -690,6 +703,23 @@ function rebuildIndex(res) {
   }
 }
 
+// GET /api/template.xlsx?mode=catalog|sideload: an empty workbook for the Excel add-in, a "Veri" sheet headed by the key
+// attributes and the Ayarlar sheet with this server's address; "catalog" also opens the task pane from addin.store.
+async function sendTemplate(req, res, mode) {
+  if (mode !== "catalog" && mode !== "sideload") return sendJson(res, 400, { error: "mode: catalog ya da sideload" });
+  const store = String(readSaved().addin?.store ?? "").trim();
+  if (mode === "catalog" && !store) return sendJson(res, 400, { error: "katalog yolu ayarlı değil" });
+  const blob = await xlsxBlob({
+    sheets: [{ name: "Veri", rows: [keyAttributes()] }, settingsSheet(addinOrigin(req))],
+    ...(mode === "catalog" ? addinParts({ store, manifestId: ADDIN_ID }) : {}),
+  });
+  const body = Buffer.from(await blob.arrayBuffer());
+  res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Length": body.length,
+                       "Content-Disposition": `attachment; filename="${mode === "catalog" ? "model-sablon-katalog.xlsx" : "model-sablon.xlsx"}"`,
+                       "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
 // ------------------------------------------------------------------------------------------------ http
 const sameText = (a, b) => {
   const ha = crypto.createHash("sha256").update(a).digest();
@@ -834,11 +864,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405).end(); return; }
   try {
     if (route === "/api/settings") {
-      return sendJson(res, 200, { ...readSaved(), keyAttributes: keyAttributes() });
+      const saved = readSaved();
+      return sendJson(res, 200, { ...saved, keyAttributes: keyAttributes(), addin: { store: String(saved.addin?.store ?? "") } });
     }
     if (route === "/api/updates") return sendJson(res, 200, { ...readUpdates(), scope: "all" });
     if (route === "/" || route === "/index.html") return sendFile(res, pageFile, "text/html; charset=utf-8");
     if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(res, sdkFile, "application/javascript; charset=utf-8");
+    if (route === "/lib/xlsx-write.mjs") return sendFile(res, xlsxWriteFile, "application/javascript; charset=utf-8");
+    if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
     const hit = /^\/api\/xkt\/(x[0-9a-f]+)$/.exec(route);
     if (hit) {
