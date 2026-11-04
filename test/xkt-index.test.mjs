@@ -1,0 +1,103 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { readXktMeta, canon, buildIndex, find, loadIndex, saveIndex } from "../db/xkt-index.mjs";
+
+let dir;
+before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
+after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** Writes a minimal .xkt: version, element count, size table and the zlib-compressed metadata element. */
+function writeXkt(file, meta) {
+  const body = zlib.deflateSync(JSON.stringify(meta));
+  const head = Buffer.alloc(12);
+  head.writeUInt32LE(0x8000000c, 0);
+  head.writeUInt32LE(1, 4);
+  head.writeUInt32LE(body.length, 8);
+  fs.writeFileSync(file, Buffer.concat([head, body]));
+}
+
+const metaFor = (props) => ({
+  propertySets: [{ id: "ps0", name: "Props", type: "", properties: Object.entries(props).map(([name, value]) => ({ name, value, type: "" })) }],
+  metaObjects: [{ id: "o0", name: "root", type: "Group" }, { id: "o1", name: "pipe", type: "Pipe", parent: "o0", propertySetIds: ["ps0"] }],
+});
+
+test("readXktMeta returns the embedded metadata", () => {
+  const file = path.join(dir, "a.xkt");
+  writeXkt(file, metaFor({ UID: "AB-12" }));
+  const meta = readXktMeta(file);
+  assert.equal(meta.metaObjects.length, 2);
+  assert.equal(meta.propertySets[0].id, "ps0");
+});
+
+test("buildIndex maps canon values to file ids for key attributes only", () => {
+  const full = path.join(dir, "x1.xkt");
+  writeXkt(full, metaFor({ UID: "AB-12", Weight: "5" }));
+  const index = buildIndex({ files: [{ id: "x1", full, mtime: 1 }], keyAttributes: ["UID"] });
+  assert.deepEqual(index.keys.UID.AB12, ["x1"]);
+  assert.equal(index.keys.WEIGHT, undefined);
+  assert.equal(index.keys.Weight, undefined);
+  assert.equal(index.labels.UID, "UID");
+  assert.deepEqual(index.files, { x1: { mtime: 1 } });
+});
+
+test("buildIndex reuses previous entries with the same mtime", () => {
+  const f1 = path.join(dir, "r1.xkt");
+  const f2 = path.join(dir, "r2.xkt");
+  writeXkt(f1, metaFor({ UID: "R-1" }));
+  writeXkt(f2, metaFor({ UID: "R-2" }));
+  const files = [{ id: "r1", full: f1, mtime: 5 }, { id: "r2", full: f2, mtime: 6 }];
+  const previous = buildIndex({ files, keyAttributes: ["UID"] });
+  fs.rmSync(f2);
+  const next = buildIndex({ files, keyAttributes: ["UID"], previous });
+  assert.deepEqual(next.keys.UID.R2, ["r2"]);
+  assert.deepEqual(next.keys.UID.R1, ["r1"]);
+  // a dropped file disappears from files and keys
+  const dropped = buildIndex({ files: [files[0]], keyAttributes: ["UID"], previous });
+  assert.equal(dropped.keys.UID.R2, undefined);
+  assert.deepEqual(Object.keys(dropped.files), ["r1"]);
+  // a changed mtime forces a re-read; the file is gone, so it is skipped and retried next time
+  const changed = buildIndex({ files: [{ ...files[1], mtime: 7 }], keyAttributes: ["UID"], previous });
+  assert.deepEqual(changed.files, {});
+  assert.deepEqual(changed.keys, {});
+  // different key attributes ignore previous entirely
+  const other = buildIndex({ files, keyAttributes: ["UID", "Weight"], previous });
+  assert.deepEqual(Object.keys(other.files), ["r1"]);
+  assert.equal(other.keys.UID.R2, undefined);
+});
+
+test("find matches rows by canon header and canon value, numbers included", () => {
+  const full = path.join(dir, "f1.xkt");
+  writeXkt(full, metaFor({ UID: "12345", Weight: "5" }));
+  const index = buildIndex({ files: [{ id: "f1", full, mtime: 1 }], keyAttributes: ["UID"] });
+  const hit = find(index, [{ uid: 12345 }]);
+  assert.equal(hit.files[0].id, "f1");
+  assert.deepEqual(hit.files[0].matches, [{ row: 0, attr: "UID", value: "12345" }]);
+  assert.deepEqual(hit.unmatched, []);
+  const miss = find(index, [{ Weight: "5" }]);
+  assert.deepEqual(miss.ignored, ["Weight"]);
+  assert.deepEqual(miss.files, []);
+});
+
+test("find reports unmatched values", () => {
+  const full = path.join(dir, "u1.xkt");
+  writeXkt(full, metaFor({ UID: "A1" }));
+  const index = buildIndex({ files: [{ id: "u1", full, mtime: 1 }], keyAttributes: ["UID"] });
+  const res = find(index, [{ UID: "A1" }, { UID: "ZZ" }, { UID: "" }]);
+  assert.equal(res.files.length, 1);
+  assert.deepEqual(res.unmatched, [{ row: 1, attr: "UID", value: "ZZ" }]);
+});
+
+test("loadIndex returns null for a missing or corrupt file", () => {
+  assert.equal(loadIndex(path.join(dir, "nope.json")), null);
+  const bad = path.join(dir, "bad.json");
+  fs.writeFileSync(bad, "{ not json");
+  assert.equal(loadIndex(bad), null);
+  const good = path.join(dir, "good.json");
+  const idx = { builtAt: "t", keyAttributes: [], files: {}, keys: {}, labels: {} };
+  saveIndex(good, idx);
+  assert.deepEqual(loadIndex(good), idx);
+});
