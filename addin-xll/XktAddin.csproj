@@ -32,12 +32,15 @@
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AddIn.cs" />
     <Compile Include="Bridge.cs" />
+    <Compile Include="ExcelLink.cs" />
+    <Compile Include="KeyAttributes.cs" />
     <Compile Include="Log.cs" />
     <Compile Include="Native.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
@@ -58,4 +61,15 @@
     </PackageReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- The Excel interop types are embedded into XktAddin.dll (no PIA at runtime): the package's reference gets
+       EmbedInteropTypes and is not copied to the output, so Excel-DNA does not pack or ship it. -->
+  <Target Name="EmbedExcelInteropTypes" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Condition="'%(Filename)' == 'Microsoft.Office.Interop.Excel'">
+        <EmbedInteropTypes>true</EmbedInteropTypes>
+        <Private>false</Private>
+      </ReferencePath>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.Office.Interop.Excel'" />
+    </ItemGroup>
+  </Target>
 </Project>

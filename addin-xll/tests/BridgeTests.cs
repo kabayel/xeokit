@@ -137,6 +137,14 @@ namespace XktAddin.Tests
             Check("ReadSheetSetting: empty B gives null", Bridge.ReadSheetSetting(new[] { R("Sayfa", "") }) == null);
             Check("ReadSheetSetting: missing row gives null", Bridge.ReadSheetSetting(new[] { R("Sunucu", "x") }) == null);
 
+            // ShouldHandle (Ruling X4: ("VERI", "veri") replaces ("veri", "VERİ"); the dotted İ is not folded, as in the JS canon)
+            Check("ShouldHandle: the Ayarlar sheet is never data", !Bridge.ShouldHandle("Ayarlar", null));
+            Check("ShouldHandle: the Sayfa sheet itself", Bridge.ShouldHandle("Veri", "Veri"));
+            Check("ShouldHandle: another sheet when Sayfa is set", !Bridge.ShouldHandle("Diğer", "Veri"));
+            Check("ShouldHandle: any sheet when Sayfa is not set", Bridge.ShouldHandle("Veri", null));
+            Check("ShouldHandle: canon comparison of the names", Bridge.ShouldHandle("VERI", "veri"));
+            Check("ShouldHandle: Ayarlar in another spelling is never data", !Bridge.ShouldHandle("ayarlar", "Ayarlar"));
+
             // DefaultKeyAttributes
             Check("DefaultKeyAttributes is the shared default list", Bridge.DefaultKeyAttributes.SequenceEqual(new[] {
                 "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UID",

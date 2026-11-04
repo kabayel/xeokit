@@ -183,6 +183,16 @@ namespace XktAddin
         // Rows of the "Ayarlar" sheet -> the data sheet name (B of the row whose A is "Sayfa"), or null.
         public static string ReadSheetSetting(object[][] rows) => SettingValue(rows, "Sayfa");
 
+        // Whether a selection on `sheetName` is sent to the viewer: never on the "Ayarlar" sheet; only on the "Sayfa" sheet
+        // when one is set; on any sheet otherwise.  Names are compared in canon form.
+        public static bool ShouldHandle(string sheetName, string settingSheet)
+        {
+            var name = Canon(sheetName);
+            if (name == "AYARLAR") return false;
+            if (string.IsNullOrEmpty(settingSheet)) return true;
+            return name == Canon(settingSheet);
+        }
+
         // Which sheet rows to read for a selection: the selected rows that lie inside the used range, below the header row,
         // at most `limit` of them.  All rows are 1-based Excel row numbers.  null when nothing is left.
         public static Window? SelectionWindow(int selRow, int selRows, int usedRow, int usedRows, int headerRow, int limit)
