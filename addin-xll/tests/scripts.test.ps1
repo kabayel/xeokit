@@ -20,10 +20,25 @@ function Check([bool]$ok, [string]$what, [string]$output) {
   }
 }
 
-function Reset-Options([hashtable]$values) {
+function Reset-Options([hashtable]$values, [string[]]$expand = @()) {
   if (Test-Path $testKey) { Remove-Item $testKey -Recurse -Force }
   New-Item $testKey -Force | Out-Null
-  foreach ($k in $values.Keys) { New-ItemProperty -Path $testKey -Name $k -Value $values[$k] -PropertyType String | Out-Null }
+  foreach ($k in $values.Keys) {
+    $type = if ($expand -contains $k) { "ExpandString" } else { "String" }
+    New-ItemProperty -Path $testKey -Name $k -Value $values[$k] -PropertyType $type | Out-Null
+  }
+}
+
+# OPEN, OPEN1 ... OPEN<n-1>, each naming another add-in (C:\Other\a<i>.xll)
+function Other-List([int]$n) {
+  $h = @{}
+  for ($i = 0; $i -lt $n; $i++) { $h[$(if ($i) { "OPEN$i" } else { "OPEN" })] = "/R `"C:\Other\a$i.xll`"" }
+  return $h
+}
+
+# The dry-run registry writes in the order they were printed, trailing blanks trimmed
+function Reg-Writes([string]$output) {
+  @($output -split "`r?`n" | Where-Object { $_ -match '^DRYRUN: reg ' } | ForEach-Object { $_.TrimEnd() })
 }
 
 function Snapshot() {
@@ -118,6 +133,37 @@ try {
   Check ($o -notmatch '(?m)^DRYRUN: reg delete "[^"]+" /v OPEN /f') "leaves OPEN alone" $o
   Check ($o -match ('(?m)^DRYRUN: rmdir /s /q "' + [regex]::Escape($installDir) + '"')) "removes the install folder" $o
   Check ($o -notmatch 'ServerUrl') "keeps ServerUrl" $o
+  Check ((Snapshot) -eq $before) "the test key is unchanged (dry run wrote nothing)" $o
+
+  Write-Host "kur.bat: 12 add-ins (OPEN ... OPEN11) -> OPEN12"
+  Reset-Options (Other-List 12)
+  $o = Run "kur.bat"
+  $w = @(Reg-Writes $o)
+  Check ($w.Count -eq 1 -and $w[0] -match '^DRYRUN: reg add "[^"]+" /v OPEN12 /t REG_SZ /d "/R \\"[^"]*\\XktAddin\.xll\\"" /f$') "registers in OPEN12" $o
+
+  Write-Host "kur.bat: already in OPEN10 -> 'zaten kayitli', no write"
+  $list = Other-List 12
+  $list["OPEN10"] = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'
+  Reset-Options $list
+  $o = Run "kur.bat"
+  Check (($o -match ("zaten kay" + [char]0x0131 + "tl" + [char]0x0131 + ": OPEN10")) -and @(Reg-Writes $o).Count -eq 0) "finds OPEN10, writes nothing" $o
+
+  Write-Host "kaldir.bat: 12 add-ins, ours at OPEN3, OPEN5 is REG_EXPAND_SZ -> OPEN4..OPEN11 move down, OPEN11 deleted"
+  $list = Other-List 12
+  $list["OPEN3"] = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'
+  $list["OPEN5"] = '/R "%APPDATA%\Other\a5.xll"'
+  Reset-Options $list @("OPEN5")
+  $before = Snapshot
+  $o = Run "kaldir.bat"
+  $expected = @("DRYRUN: reg delete `"$testKeyReg`" /v OPEN3 /f")
+  for ($m = 4; $m -le 11; $m++) {
+    $type = if ($m -eq 5) { "REG_EXPAND_SZ" } else { "REG_SZ" }
+    $dir = if ($m -eq 5) { "%APPDATA%\Other" } else { "C:\Other" }
+    $expected += "DRYRUN: reg add `"$testKeyReg`" /v OPEN$($m - 1) /t $type /d `"/R \`"$dir\a$m.xll\`"`" /f"
+    $expected += "DRYRUN: reg delete `"$testKeyReg`" /v OPEN$m /f"
+  }
+  $w = @(Reg-Writes $o)
+  Check (($w -join "`n") -eq ($expected -join "`n")) "deletes OPEN3, moves OPEN4..OPEN11 down one (types kept), deletes OPEN11" ($o + "`n--- expected:`n" + ($expected -join "`n"))
   Check ((Snapshot) -eq $before) "the test key is unchanged (dry run wrote nothing)" $o
 
   Write-Host "kaldir.bat: nothing registered"

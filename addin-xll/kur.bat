@@ -1,7 +1,7 @@
 @echo off
 rem Installs the XKT Excel add-in (XLL) for the current user:  kur.bat [server-address]
 rem Copies this folder to %LOCALAPPDATA%\XktExcelAddin, names the XLLs XktAddin.xll / XktAddin64.xll, adds the one that
-rem matches Office's bitness to Excel's add-in list (the first free OPEN, OPEN1 ... OPEN9 value) and, when an address is
+rem matches Office's bitness to Excel's add-in list (the first missing name in the run OPEN, OPEN1, OPEN2 ...) and, when an address is
 rem given, stores it as the add-in's server address.  It changes no security setting: a Mark-of-the-Web or the signature
 rem notice is reported with the manual steps (OKUBENI.txt), never removed or bypassed.
 rem For tests: XKT_OPTIONS_KEY (Excel's Options key), XKT_INSTALL_DIR, XKT_PLATFORM (x86/x64), XKT_DRYRUN=1 (every
@@ -37,15 +37,25 @@ rem ---- Files
 %DO% move /y "%DEST%\XktAddin-AddIn-packed.xll" "%DEST%\XktAddin.xll" %QUIET% || goto :fail_copy
 %DO% move /y "%DEST%\XktAddin-AddIn64-packed.xll" "%DEST%\XktAddin64.xll" %QUIET% || goto :fail_copy
 
-rem ---- Excel's add-in list: already there, or the first free OPENn
+rem ---- Excel's add-in list is the unbroken run OPEN, OPEN1, OPEN2 ... (Excel stops at the first missing name):
+rem      already in it, or the first missing name
 set "SLOT=" & set "FOUND="
-for /l %%I in (0,1,9) do call :probe %%I
+set /a I=0
+:scan
+if %I% GTR 200 goto :fail_full
+call :name %I%
+reg query "%KEY%" /v %N% >nul 2>&1
+if errorlevel 1 (set "SLOT=%N%" & goto :scanned)
+reg query "%KEY%" /v %N% 2>nul | findstr /i "XktExcelAddin" >nul
+if not errorlevel 1 if not defined FOUND set "FOUND=%N%"
+set /a I+=1
+goto :scan
+:scanned
 if defined FOUND (
   set "REGMSG=zaten kayıtlı (%FOUND%)"
   echo Excel eklenti listesinde zaten kayıtlı: %FOUND%
   goto :url
 )
-if not defined SLOT goto :fail_full
 set DATA=/R "%XLL%"
 setlocal EnableDelayedExpansion
 %DO% reg add "!KEY!" /v !SLOT! /t REG_SZ /d "!DATA:"=\"!" /f %QUIET% || (endlocal & goto :fail_reg)
@@ -111,7 +121,7 @@ set "RC=1" & goto :done
 echo HATA: Dosyalar "%DEST%" klasörüne kopyalanamadı. Excel açıksa kapatıp yeniden deneyin.
 set "RC=1" & goto :done
 :fail_full
-echo HATA: Excel eklenti listesinde boş yer yok (OPEN ... OPEN9 dolu). Excel'de kullanılmayan bir eklentiyi kaldırın.
+echo HATA: Excel eklenti listesi çok uzun (200'den fazla OPEN değeri). Excel'de kullanılmayan eklentileri kaldırın.
 set "RC=1" & goto :done
 :fail_reg
 echo HATA: Kayıt defterine yazılamadı.
@@ -122,16 +132,9 @@ chcp %OLDCP% >nul
 if "%~1"=="" if not defined XKT_DRYRUN pause
 endlocal & exit /b %RC%
 
-rem ---- call :probe <n>: OPEN (n=0) or OPENn; sets FOUND when it names this add-in, SLOT to the first free name
-:probe
+rem ---- call :name <n>: N = OPEN (n=0) or OPENn
+:name
 if "%1"=="0" (set "N=OPEN") else set "N=OPEN%1"
-reg query "%KEY%" /v %N% >nul 2>&1
-if not errorlevel 1 goto :probe_used
-if not defined SLOT set "SLOT=%N%"
-exit /b 0
-:probe_used
-reg query "%KEY%" /v %N% 2>nul | findstr /i "XktExcelAddin" >nul
-if not errorlevel 1 if not defined FOUND set "FOUND=%N%"
 exit /b 0
 
 rem ---- call :motw <file>: sets MOTW when the file carries a Zone.Identifier stream (read only)
