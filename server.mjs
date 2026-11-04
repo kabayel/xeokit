@@ -456,7 +456,10 @@ function cleanFields(t) {
 }
 /** Names of the attributes the Excel add-in looks models up by: trimmed, at most 64 characters, no duplicates, at most 50. */
 function cleanKeyAttributes(list) {
-  const names = [...new Set(list.map((n) => String(n ?? "").trim().slice(0, 64)).filter(Boolean))].slice(0, 50);
+  const tooBig = Object.assign(new Error("keyAttributes: en çok 50 ad, her biri en çok 64 karakter"), { status: 400 });
+  if (list.some((n) => typeof n !== "string")) throw tooBig;
+  const names = [...new Set(list.map((n) => n.trim()).filter(Boolean))];
+  if (names.length > 50 || names.some((n) => n.length > 64)) throw tooBig;
   if (!names.length) throw Object.assign(new Error("keyAttributes needs at least one name"), { status: 400 });
   return names;
 }
@@ -627,7 +630,7 @@ const sha = (text, n) => crypto.createHash("sha1").update(text).digest("hex").sl
 const index = new Map();            // id -> { full, rel, bytes, mtime }  (every .xkt found by the last scan)
 
 /** Scans the models folder: { name, path, folders: [...], items: [{ id, file, name, bytes }], bytes, count }. */
-function scan() {
+function scan({ full = false } = {}) {
   index.clear();
   const walk = (dir, rel, depth) => {
     const node = { name: rel ? path.basename(dir) : "", path: rel, folders: [], items: [], bytes: 0, count: 0 };
@@ -652,7 +655,7 @@ function scan() {
     return node;
   };
   const tree = walk(modelsDir, "", 0);
-  refreshIndex();
+  refreshIndex({ full });
   return tree;
 }
 let lastTree = scan();
@@ -679,8 +682,8 @@ async function findFiles(req, res) {
 // POST /api/index/rebuild: reads every model again (no reuse of the saved index)
 function rebuildIndex(res) {
   try {
-    scan();
-    const ms = refreshIndex({ full: true });
+    lastTree = scan({ full: true });     // one full pass; the tree stays current too
+    const ms = lastIndexMs;
     sendJson(res, 200, { files: Object.keys(attrIndex.files).length, builtAt: attrIndex.builtAt, ms });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message || e) });
