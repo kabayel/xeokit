@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rowsFromRange, findRowIndexes, readServerSetting, selectionWindow, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
+import { rowsFromRange, findRowIndexes, readServerSetting, selectionWindow, makeSelectionGate, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
 
 const KEYS = ["Pipeline Reference", "UID", "Name"];
 
@@ -59,4 +59,19 @@ test("selectionWindow: clips to the used range, skips the header, caps the count
   assert.deepEqual(selectionWindow({ rowIndex: 10, rowCount: 100 }, used, 2, 500), { rowIndex: 10, rowCount: 2, capped: false });
   assert.equal(selectionWindow({ rowIndex: 2, rowCount: 1 }, used, 2, 500), null);     // only the header
   assert.equal(selectionWindow({ rowIndex: 20, rowCount: 3 }, used, 2, 500), null);    // outside
+});
+
+test("makeSelectionGate is a nesting counter", () => {
+  const gate = makeSelectionGate();
+  assert.equal(gate.active, false);
+  gate.enter();
+  assert.equal(gate.active, true);
+  gate.enter();
+  gate.leave();
+  assert.equal(gate.active, true);
+  gate.leave();
+  assert.equal(gate.active, false);
+  gate.leave();   // an extra leave does not go negative
+  gate.enter();
+  assert.equal(gate.active, true);
 });

@@ -83,3 +83,13 @@ export function selectionWindow(sel, used, headerRow, limit) {
   const count = Math.min(end - start, limit);
   return { rowIndex: start, rowCount: count, capped: end - start > limit };
 }
+
+// Counter-based gate: while the add-in itself changes the Excel selection, the selection-changed handler must stay quiet.
+export function makeSelectionGate() {
+  let depth = 0;
+  return {
+    enter() { depth++; },
+    leave() { if (depth > 0) depth--; },
+    get active() { return depth > 0; },
+  };
+}
