@@ -8,3 +8,4 @@ public/
 viewer/stderr.log
 .superpowers/
 *.log
+.claude-flow/
