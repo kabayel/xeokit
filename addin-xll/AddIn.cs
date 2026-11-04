@@ -2,6 +2,7 @@
 // Owns the add-in lifecycle and the single viewer task pane (PaneHost).
 using System;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ExcelDna.Integration;
@@ -45,28 +46,36 @@ namespace XktAddin
             }
         }
 
-        // The one viewer task pane; created on first show and kept until the add-in closes.
+        // The one viewer task pane.  Excel binds a task pane to the window that was active when it was created, so the
+        // pane is recreated in the active window when it is shown there, or when its own window has been closed (stale).
         internal static class PaneHost
         {
             static CustomTaskPane taskPane;
 
             public static ViewerPane Pane { get; private set; }
 
-            // Shows the pane, or hides it when it is already visible.
+            // Raised after a new ViewerPane was created (first show, or a recreation in another window).
+            public static event Action<ViewerPane> PaneCreated;
+
+            // Hides the pane when it is visible in the active window; otherwise shows it there.
             public static void Toggle()
             {
                 try
                 {
-                    if (taskPane != null && taskPane.Visible) taskPane.Visible = false;
-                    else Show();
+                    if (taskPane != null && IsOnActiveWindow() && taskPane.Visible)
+                    {
+                        taskPane.Visible = false;
+                        return;
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Report(ex);
+                    Stale(ex);
                 }
+                Show();
             }
 
-            // Opens the pane (asking for the server address when none is saved) and loads the viewer page.
+            // Opens the pane in the active window (asking for the server address when none is saved) and loads the page.
             public static void Show()
             {
                 try
@@ -79,9 +88,15 @@ namespace XktAddin
                         Settings.ServerUrl = url;
                         Log.Write("server url set " + url);
                     }
-                    EnsureCreated();
-                    taskPane.Visible = true;
-                    NavigateIfChanged(url);
+                    try
+                    {
+                        ShowInActiveWindow(url);
+                    }
+                    catch (Exception ex)
+                    {
+                        Stale(ex);
+                        ShowInActiveWindow(url);   // one retry with a fresh pane; a second failure is reported below
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -97,18 +112,40 @@ namespace XktAddin
 
             public static void Close()
             {
-                try
-                {
-                    taskPane?.Delete();
-                    Pane?.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("pane error " + ex.Message);
-                }
-                taskPane = null;
-                Pane = null;
+                Drop();
             }
+
+            static void ShowInActiveWindow(string url)
+            {
+                if (taskPane != null && !IsOnActiveWindow())
+                {
+                    Log.Write("pane follows the active window");
+                    Drop();
+                }
+                EnsureCreated();
+                taskPane.Visible = true;
+                NavigateIfChanged(url);
+            }
+
+            // True when the pane belongs to Excel's active window, or when there is no workbook window to follow.
+            // Throws when the pane's window is gone (the COM objects behind a stale pane fail on access).
+            static bool IsOnActiveWindow()
+            {
+                var active = ActiveWindowHwnd();
+                if (active == null) return true;
+                var paneWindow = taskPane.Window;
+                return paneWindow != null && Hwnd(paneWindow) == active.Value;
+            }
+
+            static int? ActiveWindowHwnd()
+            {
+                var app = ExcelDnaUtil.Application;
+                var window = app.GetType().InvokeMember("ActiveWindow", BindingFlags.GetProperty, null, app, null);
+                return window == null ? (int?)null : Hwnd(window);
+            }
+
+            static int Hwnd(object window) =>
+                Convert.ToInt32(window.GetType().InvokeMember("Hwnd", BindingFlags.GetProperty, null, window, null));
 
             static void EnsureCreated()
             {
@@ -118,13 +155,46 @@ namespace XktAddin
                 created.Width = 420;
                 Pane = (ViewerPane)created.ContentControl;
                 taskPane = created;
-                Log.Write("pane created");
+                var active = ActiveWindowHwnd();
+                Log.Write("pane created (window " + (active.HasValue ? active.Value.ToString() : "none") + ")");
+                PaneCreated?.Invoke(Pane);
             }
 
             static void NavigateIfChanged(string url)
             {
                 if (Pane.ServerUrl == url) return;
                 var pending = Pane.NavigateAsync(url);   // never throws; failures are shown in the pane
+            }
+
+            static void Stale(Exception ex)
+            {
+                Log.Write("pane stale " + ex.Message + " [" + ex.GetType().FullName + "]");
+                Drop();
+            }
+
+            // Forgets the current pane and releases what can still be released.
+            static void Drop()
+            {
+                var oldPane = taskPane;
+                var oldControl = Pane;
+                taskPane = null;
+                Pane = null;
+                try
+                {
+                    oldPane?.Delete();
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("pane delete failed " + ex.Message);
+                }
+                try
+                {
+                    oldControl?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("pane dispose failed " + ex.Message);
+                }
             }
 
             static void Report(Exception ex)
