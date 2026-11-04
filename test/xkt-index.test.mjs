@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { readXktMeta, canon, buildIndex, find, loadIndex, saveIndex } from "../db/xkt-index.mjs";
+import { readXktMeta, canon, buildIndex, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
 
 let dir;
 before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
@@ -100,4 +100,18 @@ test("loadIndex returns null for a missing or corrupt file", () => {
   const idx = { builtAt: "t", keyAttributes: [], files: {}, keys: {}, labels: {} };
   saveIndex(good, idx);
   assert.deepEqual(loadIndex(good), idx);
+});
+
+test("findResponse adds the tree-item shape to each file and drops files unknown to fileInfo", () => {
+  const index = {
+    builtAt: "2026-01-01T00:00:00.000Z", keyAttributes: ["UID"],
+    files: { x1: { mtime: 1 }, x2: { mtime: 2 } },
+    keys: { UID: { A1: ["x1"], B2: ["x2"] } }, labels: { UID: "UID" },
+  };
+  const info = { x1: { file: "one.xkt", name: "one", bytes: 10, path: "P/one.xkt" } };
+  const res = findResponse(index, [{ UID: "a1" }, { UID: "b2" }, { UID: "zz" }, { Other: 1 }], (id) => info[id] ?? null);
+  assert.equal(res.builtAt, index.builtAt);
+  assert.deepEqual(res.files, [{ id: "x1", file: "one.xkt", name: "one", bytes: 10, path: "P/one.xkt", matches: [{ row: 0, attr: "UID", value: "a1" }] }]);
+  assert.deepEqual(res.unmatched, [{ row: 2, attr: "UID", value: "zz" }]);
+  assert.deepEqual(res.ignored, ["Other"]);
 });

@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
+import { buildIndex, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(here, ".env"));                // no .env: the environment alone
@@ -453,6 +454,12 @@ function cleanFields(t) {
     .filter((f) => f.key).map((f) => ({ key: f.key, label: f.label || f.key }));
   return { enabled: t.enabled !== false, hideEmpty: t.hideEmpty !== false, more: t.more === true, fields };
 }
+/** Names of the attributes the Excel add-in looks models up by: trimmed, at most 64 characters, no duplicates, at most 50. */
+function cleanKeyAttributes(list) {
+  const names = [...new Set(list.map((n) => String(n ?? "").trim().slice(0, 64)).filter(Boolean))].slice(0, 50);
+  if (!names.length) throw Object.assign(new Error("keyAttributes needs at least one name"), { status: 400 });
+  return names;
+}
 function cleanPalette(list) {
   return list.slice(0, 200)
     .map((c) => ({ name: String(c?.name ?? "").trim().slice(0, 80), color: String(c?.color ?? "").trim().toLowerCase() }))
@@ -462,6 +469,7 @@ const SETTING_PARTS = {
   tooltip: { given: (v) => !!v && typeof v === "object" && !Array.isArray(v), clean: cleanFields },
   panel: { given: (v) => !!v && typeof v === "object" && !Array.isArray(v), clean: cleanFields },
   palette: { given: Array.isArray, clean: cleanPalette },
+  keyAttributes: { given: Array.isArray, clean: cleanKeyAttributes },
 };
 function cleanSettings(body, saved) {
   const out = {};
@@ -475,6 +483,36 @@ function cleanSettings(body, saved) {
   return out;
 }
 const readSaved = () => { try { return JSON.parse(fs.readFileSync(settingsFile, "utf8")); } catch { return {}; } };
+
+// ---------------------------------------------------------------------------------------- attribute index
+// Which model files contain a given attribute value (db/xkt-index.mjs); kept fresh with every scan of the folder.
+const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
+  "UID", "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+const indexFile = path.resolve(args.index || path.join(modelsDir, "attribute-index.json"));
+const keyAttributes = () => { const k = readSaved().keyAttributes; return Array.isArray(k) && k.length ? k : DEFAULT_KEY_ATTRIBUTES; };
+let attrIndex = loadIndex(indexFile);
+let lastIndexMs = 0;
+const MAX_FIND_ROWS = 500;
+
+/** True when both indexes cover the same key attributes and the same files (id and mtime). */
+function sameCoverage(a, b) {
+  if (!a || !b || JSON.stringify(a.keyAttributes) !== JSON.stringify(b.keyAttributes)) return false;
+  const ids = Object.keys(b.files);
+  return ids.length === Object.keys(a.files).length && ids.every((id) => a.files[id]?.mtime === b.files[id].mtime);
+}
+
+/** Brings the index up to date with the scanned files; saved only when its coverage changed (new, removed or touched file, new key list). */
+function refreshIndex({ full = false } = {}) {
+  const t0 = Date.now();
+  const files = [...index].map(([id, e]) => ({ id, full: e.full, mtime: e.mtime }));
+  const next = buildIndex({ files, keyAttributes: keyAttributes(), previous: full ? undefined : attrIndex });
+  if (full || !sameCoverage(attrIndex, next)) {
+    attrIndex = next;
+    try { saveIndex(indexFile, attrIndex); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
+  }
+  lastIndexMs = Date.now() - t0;
+  return lastIndexMs;
+}
 
 // ------------------------------------------------------------------------- attribute updates from Excel
 const updatesFile = path.resolve(args.updates || path.join(modelsDir, "attribute-updates.json"));
@@ -576,6 +614,7 @@ async function saveSettings(req, res) {
   try {
     const clean = cleanSettings(await readBody(req, 256 * 1024), readSaved());
     writeJson(settingsFile, clean);
+    refreshIndex();                      // a changed key list rebuilds the index (previous is ignored by buildIndex)
     sendJson(res, 200, clean);
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
@@ -585,7 +624,7 @@ async function saveSettings(req, res) {
 // ---------------------------------------------------------------------------------------------- tree
 const MAX_DEPTH = 10;
 const sha = (text, n) => crypto.createHash("sha1").update(text).digest("hex").slice(0, n);
-const index = new Map();            // id -> { full, rel }  (every .xkt found by the last scan)
+const index = new Map();            // id -> { full, rel, bytes, mtime }  (every .xkt found by the last scan)
 
 /** Scans the models folder: { name, path, folders: [...], items: [{ id, file, name, bytes }], bytes, count }. */
 function scan() {
@@ -603,17 +642,50 @@ function scan() {
         if (child.count) { node.folders.push(child); node.bytes += child.bytes; node.count += child.count; }
       } else if (e.isFile() && e.name.toLowerCase().endsWith(".xkt")) {
         const id = "x" + sha(childRel, 14);
-        const bytes = fs.statSync(full).size;
-        index.set(id, { full, rel: childRel });
+        const stat = fs.statSync(full);
+        const bytes = stat.size;
+        index.set(id, { full, rel: childRel, bytes, mtime: stat.mtimeMs });
         node.items.push({ id, file: e.name, name: e.name.replace(/\.xkt$/i, ""), bytes });
         node.bytes += bytes; node.count++;
       }
     }
     return node;
   };
-  return walk(modelsDir, "", 0);
+  const tree = walk(modelsDir, "", 0);
+  refreshIndex();
+  return tree;
 }
 let lastTree = scan();
+console.log(`attribute index: ${Object.keys(attrIndex.files).length} files, ${lastIndexMs} ms`);
+
+// POST /api/find { rows: [{ header: cell, ... }] }: the model files containing the rows' key attribute values
+async function findFiles(req, res) {
+  try {
+    const body = await readBody(req, 8 * 1024 * 1024);
+    if (!Array.isArray(body.rows)) return sendJson(res, 400, { error: "rows dizisi gerekli" });
+    if (body.rows.length > MAX_FIND_ROWS) return sendJson(res, 413, { error: `en çok ${MAX_FIND_ROWS} satır` });
+    const rows = body.rows.map((r) => (r && typeof r === "object" && !Array.isArray(r) ? r : {}));
+    const info = (id) => {
+      const e = index.get(id);
+      const file = e && path.basename(e.full);
+      return e && { file, name: file.replace(/\.xkt$/i, ""), bytes: e.bytes, path: e.rel };
+    };
+    sendJson(res, 200, findResponse(attrIndex, rows, info));
+  } catch (e) {
+    sendJson(res, e.status || 500, { error: String(e.message || e) });
+  }
+}
+
+// POST /api/index/rebuild: reads every model again (no reuse of the saved index)
+function rebuildIndex(res) {
+  try {
+    scan();
+    const ms = refreshIndex({ full: true });
+    sendJson(res, 200, { files: Object.keys(attrIndex.files).length, builtAt: attrIndex.builtAt, ms });
+  } catch (e) {
+    sendJson(res, 500, { error: String(e.message || e) });
+  }
+}
 
 // ------------------------------------------------------------------------------------------------ http
 const sameText = (a, b) => {
@@ -696,6 +768,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && route === "/api/logout") return logout(req, res);
     if (req.method === "POST" && route === "/api/share") return createShare(req, res, session);
+    if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
+    if (req.method === "POST" && route === "/api/index/rebuild")
+      return session.isAdmin ? rebuildIndex(res) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
     if (route === "/api/me") return sendJson(res, 200, publicUser(session));
     if (route === "/api/updates") return req.method === "POST" ? saveUserUpdates(req, res, session) : getUserUpdates(res, session);
     if (req.method === "POST" && route === "/api/account") return updateAccount(req, res, session);
@@ -716,12 +791,14 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
     }
   }
+  if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
+  if (req.method === "POST" && route === "/api/index/rebuild") return rebuildIndex(res);
   if (req.method === "POST" && (route === "/api/settings" || route === "/api/updates"))
     return route === "/api/settings" ? saveSettings(req, res) : saveUpdates(req, res);
   if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405).end(); return; }
   try {
     if (route === "/api/settings") {
-      return sendJson(res, 200, readSaved());
+      return sendJson(res, 200, { ...readSaved(), keyAttributes: keyAttributes() });
     }
     if (route === "/api/updates") return sendJson(res, 200, { ...readUpdates(), scope: "all" });
     if (route === "/" || route === "/index.html") return sendFile(res, pageFile, "text/html; charset=utf-8");

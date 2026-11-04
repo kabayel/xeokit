@@ -123,3 +123,17 @@ export function loadIndex(file) {
 export function saveIndex(file, index) {
   fs.writeFileSync(file, JSON.stringify(index));
 }
+
+/**
+ * The `api/find` response: `find()` result with every file carrying the tree-item shape `{ id, file, name, bytes, path }`
+ * from `fileInfo(id)`. Files `fileInfo` does not know (no longer on disk) are dropped.
+ */
+export function findResponse(index, rows, fileInfo) {
+  const { files, unmatched, ignored } = find(index, rows);
+  const known = [];
+  for (const f of files) {
+    const info = fileInfo(f.id);
+    if (info) known.push({ id: f.id, file: info.file, name: info.name, bytes: info.bytes, path: info.path, matches: f.matches });
+  }
+  return { files: known, unmatched, ignored, builtAt: index.builtAt };
+}
