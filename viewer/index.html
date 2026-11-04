@@ -1266,7 +1266,23 @@ function addinPicked() {
   }
   addinPost({ type: "picked", rows });
 }
+// "show" requests are serialised: only one runs at a time (no parallel loads), a newer request replaces any request still
+// waiting, and a running request that has been superseded finishes its load but does not apply its selection.
+let showSeq = 0, showRunning = false, showQueued = null;
 async function showRows(rows) {
+  showQueued = rows;
+  showSeq++;
+  if (showRunning) return;
+  showRunning = true;
+  try {
+    while (showQueued) {
+      const next = showQueued, mine = showSeq;
+      showQueued = null;
+      await showRowsNow(next, () => mine !== showSeq);
+    }
+  } finally { showRunning = false; }
+}
+async function showRowsNow(rows, stale) {
   if (!Array.isArray(rows) || !rows.length) { status(tx("Eşleşen bileşen yok.")); return; }
   let found;
   try {
@@ -1276,6 +1292,7 @@ async function showRows(rows) {
       found = r.ok ? await r.json() : null;
     }
   } catch { found = null; }
+  if (stale()) return;
   if (!found) { status(tx("Satırlar aranamadı: sunucuya ulaşılamadı.")); return; }
   const files = (found.files || []).filter((f) => items.has(f.id));
   const missing = files.map((f) => f.id).filter((id) => !models.has(id));
@@ -1283,9 +1300,11 @@ async function showRows(rows) {
     for (const id of missing) picked.add(id);
     refreshChecks();
     status(tx("{n} dosya yükleniyor...", { n: missing.length }));
-    await loadMany(missing.map(fileItem));
+    try { await loadMany(missing.map(fileItem)); }
+    catch (e) { $("loadBox").hidden = true; status(tx("Dosyalar yüklenemedi: ") + (e && e.message || e)); return; }
     summary();
     buildTree();
+    if (stale()) return;
   }
   const hits = [];
   for (const f of files) {

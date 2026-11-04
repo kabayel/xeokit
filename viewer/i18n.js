@@ -53,6 +53,7 @@
     ["Öznitelik paneli ayarları: gösterilecek alanlar ve sıraları", "Attribute panel settings: the fields shown and their order", "Настройки панели атрибутов: показываемые поля и их порядок"],
     ["Eşleşen bileşen yok.", "No matching component.", "Подходящих компонентов нет."],
     ["Satırlar aranamadı: sunucuya ulaşılamadı.", "Rows could not be looked up: the server is not reachable.", "Не удалось найти строки: сервер недоступен."],
+    ["Dosyalar yüklenemedi: ", "Files could not be loaded: ", "Не удалось загрузить файлы: "],
     ["{n} bileşen seçildi.", "{n} components selected.", "Выбрано компонентов: {n}."],
     ["Bir elemana tıklayın.", "Click an element.", "Нажмите на элемент."],
     // bottom bar
