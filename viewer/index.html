@@ -1184,19 +1184,24 @@ function openXlsDialog(ids) {
 
 // ------------------------------------------------------------------------------------------ add-in mode
 // ?addin=1: the page sits in an iframe of the Excel task pane and talks to it with postMessage (same origin only).
-//   page -> pane: { type: "ready" } (file tree known), { type: "picked", rows: [{ label: value }] } (key attributes of
+//   page -> pane: { type: "ready", keyAttributes: [..] } (file tree known), { type: "picked", rows: [{ label: value }] } (key attributes of
 //   the components the user selected), { type: "status", text }.   pane -> page: { type: "show", rows: [{ header: value }] }.
+// Inside the C# XLL add-in the same page runs in a WebView2 control and the host talks through window.chrome.webview
+// (postMessage / "message" events carrying JSON objects) instead of the parent window; see `webview` below.
 // ?addin=1&stub=1 takes the file lookup from window.__findStub(rows) (test/addin-harness.html; no server there).
 const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
   "UID", "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+let webview = null;                    // window.chrome.webview, read right before "ready" (a host may install it late)
 function addinPost(msg) {
+  if (webview) { webview.postMessage(msg); return; }
   const target = window.parent !== window ? window.parent : null;
   if (target) target.postMessage(msg, location.origin);
 }
 const ADDIN_PICK_LIMIT = 500;          // rows sent to the pane per pick (the pane searches the sheet for each)
+const addinKeyAttributes = () => (settingsApi && Array.isArray(settingsApi.keyAttributes) && settingsApi.keyAttributes.length
+  ? settingsApi.keyAttributes : DEFAULT_KEY_ATTRIBUTES);
 function addinPicked() {
-  const keys = settingsApi && Array.isArray(settingsApi.keyAttributes) && settingsApi.keyAttributes.length
-    ? settingsApi.keyAttributes : DEFAULT_KEY_ATTRIBUTES;
+  const keys = addinKeyAttributes();
   const rows = [], seen = new Set();     // one row per distinct key set, at most ADDIN_PICK_LIMIT of them
   for (const id of picked3d) {
     if (rows.length >= ADDIN_PICK_LIMIT) break;
@@ -1272,12 +1277,17 @@ async function showRowsNow(rows, stale) {
   fitSelection();
   status(tx("{n} bileşen seçildi.", { n: picked3d.size }));
 }
+function onAddinMessage(data) {
+  if (!data || data.type !== "show") return;
+  showRows(data.rows);
+}
 if (addinMode) {
   showPanel("left", false);
   showPanel("right", true);
   window.addEventListener("message", (e) => {
-    if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.type !== "show") return;
-    showRows(e.data.rows);
+    if (webview) return;                 // the WebView2 channel is in use
+    if (e.origin !== location.origin || e.source !== window.parent) return;
+    onAddinMessage(e.data);
   });
 }
 
@@ -2539,7 +2549,11 @@ if (tree) {
     name: decodeURIComponent(String(src).split("/").pop()).replace(/\.xkt$/i, ""), bytes: 0 })));
   if (files.length) { summary(); buildTree(); fit(); }
 }
-if (addinMode) addinPost({ type: "ready" });
+if (addinMode) {
+  webview = window.chrome && window.chrome.webview || null;
+  if (webview) webview.addEventListener("message", (e) => onAddinMessage(e.data));
+  addinPost({ type: "ready", keyAttributes: addinKeyAttributes() });
+}
 window.__xkt = { viewer, sessionColors, palette: () => palette, background: () => background, updates: () => updates, attributesOf, readTableFile, loader, models, sections, distances, angles, setSelection, setMode, picked3d, buildTree };
 </script>
 </body>

@@ -17,6 +17,7 @@
 <iframe id="v" src="../viewer/index.html?addin=1&stub=1"></iframe>
 <aside>
   <textarea id="rows">[{ "Pipeline Reference": "G0-D18-G0-881019" }]</textarea>
+  <label><input type="checkbox" id="mimic"> WebView2 taklidi</label> <button id="reload">Yeniden yükle</button>
   <button id="show">show</button>
   <pre id="log"></pre>
 </aside>
@@ -42,7 +43,18 @@ async function findStub(rows) {
   return { files, unmatched: [], ignored: [], builtAt: "" };
 }
 // injected as soon as the iframe has loaded, before the viewer finishes reading its tree
-frame.addEventListener("load", () => { frame.contentWindow.__findStub = findStub; });
+frame.addEventListener("load", () => {
+  frame.contentWindow.__findStub = findStub;
+  // WebView2 mimic: the page then talks through chrome.webview and nothing arrives on the parent channel
+  if (document.getElementById("mimic").checked) {
+    frame.__wvListener = null;
+    frame.contentWindow.chrome = { webview: {
+      postMessage: (o) => { log.textContent += "← " + JSON.stringify(o) + "\n"; log.scrollTop = log.scrollHeight; },
+      addEventListener: (type, fn) => { frame.__wvListener = fn; } } };
+  }
+});
+document.getElementById("reload").onclick = () => { log.textContent = ""; frame.contentWindow.location.reload(); };
+document.getElementById("mimic").onchange = () => document.getElementById("reload").click();
 
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
@@ -52,7 +64,9 @@ addEventListener("message", (e) => {
 document.getElementById("show").onclick = () => {
   let rows;
   try { rows = JSON.parse(document.getElementById("rows").value); } catch (err) { log.textContent += "bad JSON: " + err.message + "\n"; return; }
-  frame.contentWindow.postMessage({ type: "show", rows }, location.origin);
+  const msg = { type: "show", rows };
+  if (document.getElementById("mimic").checked) frame.__wvListener({ data: msg });
+  else frame.contentWindow.postMessage(msg, location.origin);
 };
 </script>
 </body>
