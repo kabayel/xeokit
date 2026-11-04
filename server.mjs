@@ -26,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
-import { buildIndex, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
+import { buildIndex, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(here, ".env"));                // no .env: the environment alone
@@ -65,9 +65,19 @@ if (user && !password) {
   console.error("--user needs a password (--password or PYIVIEWCAD_WEB_PASSWORD)");
   process.exit(2);
 }
-// the page folder also holds the .xlsx writer and the add-in id, shared with the browser (the Excel add-in templates)
-const { xlsxBlob, addinParts, settingsSheet } = await import(pathToFileURL(path.join(pageDir, "lib", "xlsx-write.mjs")).href);
-const { ADDIN_ID } = await import(pathToFileURL(path.join(pageDir, "addin", "addin-logic.mjs")).href);
+// the page folder also holds the .xlsx writer and the add-in id, shared with the browser (the Excel add-in templates);
+// without them only the template route is off (503), the rest of the server runs
+let xlsxWrite = null, ADDIN_ID = null;
+{
+  const missing = [];
+  const load = async (rel) => {
+    try { return await import(pathToFileURL(path.join(pageDir, ...rel)).href); }
+    catch (e) { missing.push(`${rel.join("/")} (${e.code || e.message})`); return null; }
+  };
+  xlsxWrite = await load(["lib", "xlsx-write.mjs"]);
+  ADDIN_ID = (await load(["addin", "addin-logic.mjs"]))?.ADDIN_ID ?? null;
+  if (missing.length) console.warn(`Excel templates off (api/template.xlsx answers 503): cannot load ${missing.join(", ")} from ${pageDir}`);
+}
 const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
@@ -510,22 +520,18 @@ let attrIndex = loadIndex(indexFile);
 let lastIndexMs = 0;
 const MAX_FIND_ROWS = 500;
 
-/** True when both indexes cover the same key attributes and the same files (id and mtime). */
-function sameCoverage(a, b) {
-  if (!a || !b || JSON.stringify(a.keyAttributes) !== JSON.stringify(b.keyAttributes)) return false;
-  const ids = Object.keys(b.files);
-  return ids.length === Object.keys(a.files).length && ids.every((id) => a.files[id]?.mtime === b.files[id].mtime);
-}
+/** Files in the index that were read (unreadable ones are recorded too, as failed). */
+const indexedCount = () => Object.values(attrIndex?.files || {}).filter((f) => !f.failed).length;
 
-/** Brings the index up to date with the scanned files; saved only when its coverage changed (new, removed or touched file, new key list). */
+/** Brings the index up to date with the scanned files.  Nothing is built or saved when the key list and the files
+ *  (ids and mtimes) are those of the current index; `full` reads every file again. */
 function refreshIndex({ full = false } = {}) {
   const t0 = Date.now();
   const files = [...index].map(([id, e]) => ({ id, full: e.full, mtime: e.mtime }));
-  const next = buildIndex({ files, keyAttributes: keyAttributes(), previous: full ? undefined : attrIndex });
-  if (full || !sameCoverage(attrIndex, next)) {
-    attrIndex = next;
-    try { saveIndex(indexFile, attrIndex); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
-  }
+  const keys = keyAttributes();
+  if (!full && indexUpToDate(attrIndex, files, keys)) { lastIndexMs = Date.now() - t0; return lastIndexMs; }
+  attrIndex = buildIndex({ files, keyAttributes: keys, previous: full ? undefined : attrIndex });
+  try { saveIndex(indexFile, attrIndex); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
   lastIndexMs = Date.now() - t0;
   return lastIndexMs;
 }
@@ -626,11 +632,17 @@ async function saveUserUpdates(req, res, session) {
   }
 }
 
-async function saveSettings(req, res) {
+// With a database, the key list and the add-in settings (they change what every user's Excel matches) are for
+// administrators only; the other settings keep their old rule.
+async function saveSettings(req, res, session) {
   try {
-    const clean = cleanSettings(await readBody(req, 256 * 1024), readSaved());
+    const body = await readBody(req, 256 * 1024);
+    const guarded = body && typeof body === "object" && (Object.hasOwn(body, "keyAttributes") || Object.hasOwn(body, "addin"));
+    if (pool && guarded && !session?.isAdmin) return sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+    const clean = cleanSettings(body, readSaved());
     writeJson(settingsFile, clean);
-    refreshIndex();                      // a changed key list rebuilds the index (previous is ignored by buildIndex)
+    try { refreshIndex(); }              // a changed key list rebuilds the index (previous is ignored by buildIndex)
+    catch (e) { console.error("cannot refresh the attribute index:", e.message || e); }
     sendJson(res, 200, clean);
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
@@ -672,7 +684,7 @@ function scan({ full = false } = {}) {
   return tree;
 }
 let lastTree = scan();
-console.log(`attribute index: ${Object.keys(attrIndex.files).length} files, ${lastIndexMs} ms`);
+console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`);
 
 // POST /api/find { rows: [{ header: cell, ... }] }: the model files containing the rows' key attribute values
 async function findFiles(req, res) {
@@ -697,7 +709,7 @@ function rebuildIndex(res) {
   try {
     lastTree = scan({ full: true });     // one full pass; the tree stays current too
     const ms = lastIndexMs;
-    sendJson(res, 200, { files: Object.keys(attrIndex.files).length, builtAt: attrIndex.builtAt, ms });
+    sendJson(res, 200, { files: indexedCount(), builtAt: attrIndex.builtAt, ms });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message || e) });
   }
@@ -706,7 +718,9 @@ function rebuildIndex(res) {
 // GET /api/template.xlsx?mode=catalog|sideload: an empty workbook for the Excel add-in, a "Veri" sheet headed by the key
 // attributes and the Ayarlar sheet with this server's address; "catalog" also opens the task pane from addin.store.
 async function sendTemplate(req, res, mode) {
+  if (!xlsxWrite || (mode === "catalog" && !ADDIN_ID)) return sendJson(res, 503, { error: "şablon modülü yok" });
   if (mode !== "catalog" && mode !== "sideload") return sendJson(res, 400, { error: "mode: catalog ya da sideload" });
+  const { xlsxBlob, addinParts, settingsSheet } = xlsxWrite;
   const store = String(readSaved().addin?.store ?? "").trim();
   if (mode === "catalog" && !store) return sendJson(res, 400, { error: "katalog yolu ayarlı değil" });
   const blob = await xlsxBlob({
@@ -835,6 +849,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && route === "/api/logout") return logout(req, res);
     if (req.method === "POST" && route === "/api/share") return createShare(req, res, session);
     if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
+    if (req.method === "POST" && route === "/api/settings") return saveSettings(req, res, session);
     if (req.method === "POST" && route === "/api/index/rebuild")
       return session.isAdmin ? rebuildIndex(res) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
     if (route === "/api/me") return sendJson(res, 200, publicUser(session));

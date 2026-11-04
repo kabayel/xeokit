@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { readXktMeta, canon, buildIndex, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
+import { readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
 
 let dir;
 before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
@@ -59,14 +59,40 @@ test("buildIndex reuses previous entries with the same mtime", () => {
   const dropped = buildIndex({ files: [files[0]], keyAttributes: ["UID"], previous });
   assert.equal(dropped.keys.UID.R2, undefined);
   assert.deepEqual(Object.keys(dropped.files), ["r1"]);
-  // a changed mtime forces a re-read; the file is gone, so it is skipped and retried next time
+  // a changed mtime forces a re-read; the file is gone, so it is recorded as failed (read again when it changes)
   const changed = buildIndex({ files: [{ ...files[1], mtime: 7 }], keyAttributes: ["UID"], previous });
-  assert.deepEqual(changed.files, {});
+  assert.deepEqual(changed.files, { r2: { mtime: 7, failed: true } });
   assert.deepEqual(changed.keys, {});
   // different key attributes ignore previous entirely
   const other = buildIndex({ files, keyAttributes: ["UID", "Weight"], previous });
-  assert.deepEqual(Object.keys(other.files), ["r1"]);
+  assert.deepEqual(other.files, { r1: { mtime: 5 }, r2: { mtime: 6, failed: true } });   // r2 was removed from disk
   assert.equal(other.keys.UID.R2, undefined);
+});
+
+test("buildIndex records an unreadable file and does not read it again until its mtime changes", () => {
+  const full = path.join(dir, "bad.xkt");
+  fs.writeFileSync(full, Buffer.from([1, 2, 3]));                       // not an .xkt
+  const first = buildIndex({ files: [{ id: "b1", full, mtime: 3 }], keyAttributes: ["UID"] });
+  assert.deepEqual(first.files, { b1: { mtime: 3, failed: true } });
+  assert.deepEqual(first.keys, {});
+  writeXkt(full, metaFor({ UID: "B-1" }));                               // now readable, but the mtime given is the same
+  const same = buildIndex({ files: [{ id: "b1", full, mtime: 3 }], keyAttributes: ["UID"], previous: first });
+  assert.deepEqual(same.files, { b1: { mtime: 3, failed: true } });     // not read again
+  assert.deepEqual(same.keys, {});
+  const touched = buildIndex({ files: [{ id: "b1", full, mtime: 4 }], keyAttributes: ["UID"], previous: same });
+  assert.deepEqual(touched.files, { b1: { mtime: 4 } });
+  assert.deepEqual(touched.keys.UID.B1, ["b1"]);
+});
+
+test("indexUpToDate: same key list and same { id, mtime } set, failed files included", () => {
+  const index = { keyAttributes: ["UID"], files: { a: { mtime: 1 }, b: { mtime: 2, failed: true } }, keys: {} };
+  const files = [{ id: "a", mtime: 1 }, { id: "b", mtime: 2 }];
+  assert.equal(indexUpToDate(index, files, ["UID"]), true);
+  assert.equal(indexUpToDate(index, files, ["UID", "Name"]), false);         // key list changed
+  assert.equal(indexUpToDate(index, [files[0]], ["UID"]), false);            // file removed
+  assert.equal(indexUpToDate(index, [files[0], { id: "b", mtime: 3 }], ["UID"]), false);   // touched
+  assert.equal(indexUpToDate(index, [...files, { id: "c", mtime: 1 }], ["UID"]), false);   // new
+  assert.equal(indexUpToDate(null, files, ["UID"]), false);
 });
 
 test("find matches rows by canon header and canon value, numbers included", () => {

@@ -45,15 +45,21 @@ const sameList = (a, b) => Array.isArray(a) && a.length === b.length && a.every(
 
 /**
  * Builds the index for `files` ([{ id, full, mtime }]). A file whose id and mtime match `previous` is not re-read;
- * `previous` is ignored when the key attributes differ. Unreadable files are skipped (and so retried next time).
+ * `previous` is ignored when the key attributes differ. An unreadable file is recorded as `{ mtime, failed: true }`
+ * with no keys, so it is read again only when its mtime changes; one warning line per build counts them.
  */
 export function buildIndex({ files, keyAttributes, previous }) {
   const wanted = new Set(keyAttributes.map(canon));
   const reuse = previous && sameList(previous.keyAttributes, keyAttributes) ? previous : null;
   const index = { builtAt: new Date().toISOString(), keyAttributes: [...keyAttributes], files: {}, keys: {}, labels: {} };
   const carried = new Map();   // id -> [canonAttr, canonValue][] taken over from the previous index
+  const failed = new Set();    // ids that could not be read (now, or before with the same mtime)
   if (reuse) {
-    for (const f of files) if (reuse.files?.[f.id]?.mtime === f.mtime) carried.set(f.id, []);
+    for (const f of files) {
+      const old = reuse.files?.[f.id];
+      if (old?.mtime !== f.mtime) continue;
+      if (old.failed) failed.add(f.id); else carried.set(f.id, []);
+    }
     for (const [attr, values] of Object.entries(reuse.keys || {}))
       for (const [value, ids] of Object.entries(values))
         for (const id of ids) carried.get(id)?.push([attr, value]);
@@ -61,10 +67,15 @@ export function buildIndex({ files, keyAttributes, previous }) {
   }
   for (const f of files) {
     let pairs;
+    if (failed.has(f.id)) {
+      index.files[f.id] = { mtime: f.mtime, failed: true };
+      continue;
+    }
     if (carried.has(f.id)) {
       pairs = carried.get(f.id);
     } else {
-      try { pairs = keyPairs(readXktMeta(f.full), wanted); } catch { continue; }
+      try { pairs = keyPairs(readXktMeta(f.full), wanted); }
+      catch { failed.add(f.id); index.files[f.id] = { mtime: f.mtime, failed: true }; continue; }
       for (const [attr, , label] of pairs) index.labels[attr] ??= label;
     }
     index.files[f.id] = { mtime: f.mtime };
@@ -73,10 +84,21 @@ export function buildIndex({ files, keyAttributes, previous }) {
       if (!ids.includes(f.id)) ids.push(f.id);
     }
   }
+  if (failed.size) console.warn(`attribute index: ${failed.size} unreadable .xkt file(s) skipped (read again when changed)`);
   // stable layout: attributes in keyAttributes order, labels only for attributes that still have entries
   const keys = {}, labels = {};
   for (const attr of wanted) if (index.keys[attr]) { keys[attr] = index.keys[attr]; labels[attr] = index.labels[attr]; }
   return { ...index, keys, labels };
+}
+
+/**
+ * True when `index` was built for exactly these key attributes and these files (same ids, same mtimes): a new build
+ * would give the same result, so it can be skipped.
+ */
+export function indexUpToDate(index, files, keyAttributes) {
+  if (!index || !index.files || !sameList(index.keyAttributes, keyAttributes)) return false;
+  if (Object.keys(index.files).length !== files.length) return false;
+  return files.every((f) => index.files[f.id]?.mtime === f.mtime);
 }
 
 /**
