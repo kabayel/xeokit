@@ -2,6 +2,7 @@
 // Owns the add-in lifecycle and the single viewer task pane (PaneHost), and wires Excel's events and the pane's events to
 // ExcelLink, which does the work.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -23,7 +24,8 @@ namespace XktAddin
         static ViewerPane linkedPane;
         static Action<string[]> onReady;
         static Action<string> onPicked;
-        static bool showQueued;
+        // Workbooks (FullName, or Name while unsaved) whose Ayarlar sheet has opened the pane once in this Excel session.
+        static readonly HashSet<string> autoShown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public void AutoOpen()
         {
@@ -35,7 +37,9 @@ namespace XktAddin
             // with Excel may already be open here (its WorkbookOpen came before the subscription), so look at it as well.
             ExcelAsyncUtil.QueueAsMacro(() => Guard("startup", () =>
             {
-                if (Settings.AutoShow || ActiveWorkbookHasSettings()) PaneHost.Show();
+                var wb = ActiveWorkbook();
+                if (wb != null && ExcelLink.HasSettingsSheet(wb)) AutoShowWorkbook(WorkbookKey(wb));
+                if (Settings.AutoShow && !PaneHost.IsVisible) PaneHost.Show();
             }));
         }
 
@@ -70,24 +74,41 @@ namespace XktAddin
             onWorkbookOpen = null;
         }
 
-        // A workbook with an "Ayarlar" sheet opens the pane by itself (at its address).  Open and Activate both arrive for a
-        // newly opened file, and its window becomes the active one only after them, so the show is queued once.
+        // WorkbookOpen / WorkbookActivate of a workbook with an "Ayarlar" sheet.  The window of a newly opened file becomes
+        // the active one only after both events, so the work runs as a queued macro.  Only the key is taken here: the
+        // workbook may be closed by the time the macro runs, so the macro works on the active workbook.
         static void OnWorkbook(Excel.Workbook wb)
         {
-            if (wb == null || showQueued || !ExcelLink.HasSettingsSheet(wb)) return;
-            showQueued = true;
-            ExcelAsyncUtil.QueueAsMacro(() =>
-            {
-                showQueued = false;
-                PaneHost.Show();
-            });
+            if (wb == null || !ExcelLink.HasSettingsSheet(wb)) return;
+            var key = WorkbookKey(wb);
+            ExcelAsyncUtil.QueueAsMacro(() => Guard("auto-show", () => AutoShowWorkbook(key)));
         }
 
-        static bool ActiveWorkbookHasSettings()
+        // The automatic path never asks for an address and shows the pane once per workbook per session.  Later activations
+        // only reload a pane that is visible in the active window, when the workbook's address differs; they never change
+        // whether the pane is shown, so a user can keep it closed.
+        static void AutoShowWorkbook(string key)
         {
             var wb = ActiveWorkbook();
-            return wb != null && ExcelLink.HasSettingsSheet(wb);
+            if (wb == null || !string.Equals(WorkbookKey(wb), key, StringComparison.OrdinalIgnoreCase))
+                return;   // another workbook is active by now; this one's own WorkbookActivate comes when it is activated
+            if (autoShown.Contains(key))
+            {
+                PaneHost.NavigateIfVisible(() => Settings.ResolveServerUrl(wb));
+                return;
+            }
+            var url = Settings.ResolveServerUrl(wb);
+            if (url == null)
+            {
+                Log.Write("auto-show skipped: no server url");
+                return;
+            }
+            autoShown.Add(key);
+            Log.Write("auto-show " + key);
+            PaneHost.ShowAt(url);
         }
+
+        static string WorkbookKey(Excel.Workbook wb) => string.IsNullOrEmpty(wb.Path) ? wb.Name : wb.FullName;
 
         static Excel.Workbook ActiveWorkbook()
         {
@@ -189,6 +210,7 @@ namespace XktAddin
         internal static class PaneHost
         {
             static CustomTaskPane taskPane;
+            static bool showing;   // Show() is running (its dialog or a pane creation can raise Excel events that call it again)
 
             public static ViewerPane Pane { get; private set; }
 
@@ -215,11 +237,55 @@ namespace XktAddin
 
             // Opens the pane in the active window and loads the page from the active workbook's Ayarlar!Sunucu, else the saved
             // address, else the address the user enters now.  A different address than the page's reloads it.
-            public static void Show()
+            public static void Show() => Show(null);
+
+            // Opens the pane in the active window at `url`; never asks the user.
+            public static void ShowAt(string url) => Show(url);
+
+            // True when the pane exists and is shown (in whichever window it belongs to).
+            public static bool IsVisible
+            {
+                get
+                {
+                    try
+                    {
+                        return taskPane != null && taskPane.Visible;
+                    }
+                    catch (Exception ex)
+                    {
+                        Stale(ex);
+                        return false;
+                    }
+                }
+            }
+
+            // When the pane is visible in the active window, reloads the page if `resolveUrl` gives another address; otherwise
+            // leaves the pane as it is (the address is not even looked up).
+            public static void NavigateIfVisible(Func<string> resolveUrl)
             {
                 try
                 {
-                    var url = Settings.ResolveServerUrl(ActiveWorkbook());
+                    if (taskPane == null || !taskPane.Visible || !IsOnActiveWindow()) return;
+                    var url = resolveUrl();
+                    if (url != null) NavigateIfChanged(url);
+                }
+                catch (Exception ex)
+                {
+                    Stale(ex);
+                }
+            }
+
+            static void Show(string url)
+            {
+                if (showing)
+                {
+                    Log.Write("pane show re-entered, ignored");
+                    return;
+                }
+                showing = true;
+                try
+                {
+                    if (url == null) url = Settings.ResolveServerUrl(ActiveWorkbook());
                     if (url == null)
                     {
                         url = ServerUrlForm.Ask(Settings.ServerUrl);
@@ -240,6 +306,10 @@ namespace XktAddin
                 catch (Exception ex)
                 {
                     Report(ex);
+                }
+                finally
+                {
+                    showing = false;
                 }
             }
 
