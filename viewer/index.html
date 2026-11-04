@@ -2116,7 +2116,8 @@ function templateButtons() {
   return `<button id="updTplCatalog" ${store ? `title="${escA(tx("Excel eklentisinin bölmesi katalogdan kendiliğinden açılır"))}"`
       : `disabled title="${escA(tx("Katalog yolu ayarlı değil (sunucu ayarı addin.store)"))}"`}>${tx("Şablon (katalog)")}</button>
     <button id="updTplCentral" title="${escA(tx("Eklenti Microsoft 365 yönetim merkezinden dağıtılmış olmalı; bölme dosyayla kendiliğinden açılır"))}">${tx("Şablon (merkezi)")}</button>
-    <button id="updTplSideload" title="${escA(tx("Excel eklentisi yan yüklenmiş olmalı; şablon sunucu adresini taşır"))}">${tx("Şablon (yan yükleme)")}</button>`;
+    <button id="updTplSideload" title="${escA(tx("Excel eklentisi yan yüklenmiş olmalı; şablon sunucu adresini taşır"))}">${tx("Şablon (yan yükleme)")}</button>
+    ${settingsApi ? `<a id="updXllZip" href="addin/xkt-excel-eklentisi.zip" download title="${escA(tx("Manifestsiz Excel eklentisi: ZIP'i açıp kur.bat çalıştırın"))}">${tx("Excel eklentisini indir (ZIP)")}</a>` : ""}`;
 }
 async function downloadTemplate(mode) {
   const d = updDraft;

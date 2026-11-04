@@ -750,10 +750,10 @@ function authorized(req) {
   return sameText(u, user) && sameText(rest.join(":"), password);
 }
 
-function sendFile(res, file, type) {
+function sendFile(res, file, type, headers = {}) {
   const stat = fs.statSync(file);
   res.writeHead(200, { "Content-Type": type, "Content-Length": stat.size, "Cache-Control": "no-cache",
-                       "X-Content-Type-Options": "nosniff" });
+                       "X-Content-Type-Options": "nosniff", ...headers });
   fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
 }
 
@@ -788,6 +788,10 @@ const ADDIN_FILES = {
   "addin-logic.mjs": "application/javascript; charset=utf-8",
   "icon-16.png": "image/png", "icon-32.png": "image/png", "icon-64.png": "image/png", "icon-80.png": "image/png",
 };
+// Downloads, kept in viewer/addin/dist: the manifest-free (XLL) add-in that addin-xll/build.bat packs.
+const ADDIN_DOWNLOADS = {
+  "xkt-excel-eklentisi.zip": { file: path.join("dist", "xkt-excel-eklentisi.zip"), type: "application/zip" },
+};
 const xmlEscape = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 function addinOrigin(req) {
   let host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost").split(",")[0].trim();
@@ -802,6 +806,12 @@ function serveAddin(req, res, route) {
     res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Content-Length": Buffer.byteLength(xml),
                          "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     res.end(req.method === "HEAD" ? undefined : xml);
+    return true;
+  }
+  if (Object.hasOwn(ADDIN_DOWNLOADS, name)) {
+    const { file, type } = ADDIN_DOWNLOADS[name], full = path.join(pageDir, "addin", file);
+    if (!fs.existsSync(full)) { sendJson(res, 404, { error: "paket yok" }); return true; }
+    sendFile(res, full, type, { "Content-Disposition": `attachment; filename="${name}"` });
     return true;
   }
   if (!Object.hasOwn(ADDIN_FILES, name)) return false;

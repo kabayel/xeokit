@@ -30,8 +30,20 @@ copy /y "%OUT%\XktAddin-AddIn-packed.xll" "%DIST%\" >nul || exit /b 1
 copy /y "%OUT%\XktAddin-AddIn64-packed.xll" "%DIST%\" >nul || exit /b 1
 copy /y "%WV2_NATIVE%\win-x86\native\WebView2Loader.dll" "%DIST%\x86\" >nul || exit /b 1
 copy /y "%WV2_NATIVE%\win-x64\native\WebView2Loader.dll" "%DIST%\x64\" >nul || exit /b 1
+copy /y "%HERE%kur.bat" "%DIST%\" >nul || exit /b 1
+copy /y "%HERE%kaldir.bat" "%DIST%\" >nul || exit /b 1
+copy /y "%HERE%OKUBENI.txt" "%DIST%\" >nul || exit /b 1
+
+rem The download the viewer offers (GET /addin/xkt-excel-eklentisi.zip): dist\ as it is, kept in the repository.
+set "ZIPDIR=%HERE%..\viewer\addin\dist"
+set "ZIP=%ZIPDIR%\xkt-excel-eklentisi.zip"
+if not exist "%ZIPDIR%" mkdir "%ZIPDIR%"
+if exist "%ZIP%" del /q "%ZIP%"
+rem Windows' own bsdtar (not Git's GNU tar): -a picks ZIP from the extension and names entries with "/".
+"%SystemRoot%\System32\tar.exe" -a -c -f "%ZIP%" -C "%DIST%" * || exit /b 1
 
 echo.
 echo dist:
 dir /s /b "%DIST%"
+echo zip: "%ZIP%"
 exit /b 0

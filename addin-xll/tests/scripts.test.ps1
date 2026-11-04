@@ -1,0 +1,139 @@
+﻿# Tests kur.bat and kaldir.bat in dry-run mode (XKT_DRYRUN=1): every write is only printed, reads still run.
+# The Excel add-in list is simulated in HKCU\Software\Xkt\Test\Options (XKT_OPTIONS_KEY); the scripts run from a
+# temporary folder whose name has spaces and Turkish letters, beside dummy XLL files.
+# Run: powershell -NoProfile -ExecutionPolicy Bypass -File addin-xll\tests\scripts.test.ps1   (exit code 0 = pass)
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$src = Split-Path -Parent $here
+$testKey = "HKCU:\Software\Xkt\Test\Options"
+$testKeyReg = "HKCU\Software\Xkt\Test\Options"
+$work = Join-Path $env:TEMP ("Xkt Kur Testi " + [char]0x00E7 + [char]0x011F + [char]0x00FC + " " + [guid]::NewGuid().ToString("N").Substring(0, 6))
+$installDir = Join-Path $work ("Hedef Klas" + [char]0x00F6 + "r\XktExcelAddin")
+$failures = 0
+
+function Check([bool]$ok, [string]$what, [string]$output) {
+  if ($ok) { Write-Host "  ok    $what" }
+  else {
+    Write-Host "  FAIL  $what"
+    if ($output) { Write-Host ($output -split "`n" | ForEach-Object { "        | $_" } | Out-String) }
+    $script:failures++
+  }
+}
+
+function Reset-Options([hashtable]$values) {
+  if (Test-Path $testKey) { Remove-Item $testKey -Recurse -Force }
+  New-Item $testKey -Force | Out-Null
+  foreach ($k in $values.Keys) { New-ItemProperty -Path $testKey -Name $k -Value $values[$k] -PropertyType String | Out-Null }
+}
+
+function Snapshot() {
+  $p = Get-ItemProperty $testKey
+  ($p.PSObject.Properties | Where-Object { $_.Name -like "OPEN*" } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ";"
+}
+
+# Runs a script from the work folder with the test environment and returns its combined output.
+function Run([string]$script, [string]$arguments = "", [string]$platform = "x86") {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "cmd.exe"
+  $psi.Arguments = "/d /c `"`"$(Join-Path $work $script)`" $arguments`""
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.RedirectStandardInput = $true            # a stray pause reads end-of-file instead of hanging the test
+  $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+  $psi.EnvironmentVariables["XKT_DRYRUN"] = "1"
+  $psi.EnvironmentVariables["XKT_OPTIONS_KEY"] = $testKeyReg
+  $psi.EnvironmentVariables["XKT_INSTALL_DIR"] = $installDir
+  $psi.EnvironmentVariables["XKT_PLATFORM"] = $platform
+  $p = [Diagnostics.Process]::Start($psi)
+  $p.StandardInput.Close()
+  $err = $p.StandardError.ReadToEndAsync()
+  $out = $p.StandardOutput.ReadToEnd()
+  $p.WaitForExit()
+  return ($out + $err.Result)
+}
+
+$writes = '^DRYRUN: '
+try {
+  New-Item -ItemType Directory -Path $work -Force | Out-Null
+  foreach ($f in "kur.bat", "kaldir.bat") {
+    if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $work }
+  }
+  foreach ($f in "XktAddin-AddIn-packed.xll", "XktAddin-AddIn64-packed.xll", "x86\WebView2Loader.dll", "x64\WebView2Loader.dll") {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $work $f)) | Out-Null
+    Set-Content -Path (Join-Path $work $f) -Value "dummy"
+  }
+  $serverBefore = (Get-ItemProperty "HKCU:\Software\Xkt\ExcelAddin" -ErrorAction SilentlyContinue).ServerUrl
+
+  Write-Host "kur.bat: empty list -> OPEN, 32-bit XLL"
+  Reset-Options @{}
+  $o = Run "kur.bat"
+  $ok = ($o -match '(?m)^DRYRUN: xcopy ') -and ($o -match ('(?m)^DRYRUN: reg add "' + [regex]::Escape($testKeyReg) + '" /v OPEN /t REG_SZ /d "/R \\"' + [regex]::Escape($installDir) + '\\XktAddin\.xll\\"" /f'))
+  Check $ok "copies and registers OPEN = /R `"<install>\XktAddin.xll`"" $o
+  Check ((Snapshot) -eq "") "the test key is still empty (dry run wrote nothing)" $o
+  Check (-not (Test-Path $installDir)) "the install folder was not created" $o
+  Check (-not ($o -match "Engellemeyi kald")) "no Mark-of-the-Web warning for unmarked files" $o
+
+  Write-Host "kur.bat: OPEN taken -> OPEN1"
+  Reset-Options @{ OPEN = '/R "C:\Other\other.xll"' }
+  $o = Run "kur.bat"
+  Check ($o -match '(?m)^DRYRUN: reg add "[^"]+" /v OPEN1 /t REG_SZ') "registers in OPEN1" $o
+  Check ($o -notmatch '(?m)^DRYRUN: reg add "[^"]+" /v OPEN /') "leaves OPEN alone" $o
+  Check ((Snapshot) -eq 'OPEN=/R "C:\Other\other.xll"') "OPEN unchanged" $o
+
+  Write-Host "kur.bat: already in OPEN2 -> 'zaten kayitli', no write"
+  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Other\b.xll"'; OPEN2 = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"' }
+  $o = Run "kur.bat"
+  Check ($o -match ("zaten kay" + [char]0x0131 + "tl" + [char]0x0131)) "says zaten kayıtlı" $o
+  Check ($o -notmatch '(?m)^DRYRUN: reg add') "no reg add" $o
+
+  Write-Host "kur.bat: XKT_PLATFORM=x64 -> 64-bit XLL"
+  Reset-Options @{}
+  $o = Run "kur.bat" "" "x64"
+  Check ($o -match '(?m)^DRYRUN: reg add "[^"]+" /v OPEN /t REG_SZ /d "/R \\"[^"]*\\XktAddin64\.xll\\"" /f') "registers XktAddin64.xll" $o
+
+  Write-Host "kur.bat: server address argument"
+  Reset-Options @{}
+  $o = Run "kur.bat" "http://sunucu.example:3002"
+  Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\ExcelAddin" /v ServerUrl /t REG_SZ /d "http://sunucu\.example:3002" /f') "stores ServerUrl" $o
+  Check ((Get-ItemProperty "HKCU:\Software\Xkt\ExcelAddin" -ErrorAction SilentlyContinue).ServerUrl -eq $serverBefore) "the real ServerUrl is unchanged" $o
+
+  Write-Host "kur.bat: Mark-of-the-Web -> manual unblock instructions"
+  Reset-Options @{}
+  Set-Content -Path (Join-Path $work "XktAddin-AddIn-packed.xll") -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+  $o = Run "kur.bat"
+  Check (($o -match "Engellemeyi kald") -and ($o -match "zellikler")) "prints the Özellikler / Engellemeyi kaldır steps" $o
+  Check ($o -match "Güvenilen Konumlar") "prints the Trusted Location steps" $o
+  $stream = Get-Item -LiteralPath (Join-Path $work "XktAddin-AddIn-packed.xll") -Stream Zone.Identifier -ErrorAction SilentlyContinue
+  Check ($null -ne $stream) "the Zone.Identifier stream is left in place" $o
+
+  Write-Host "kaldir.bat: OPEN1 is ours -> delete OPEN1, move OPEN2 down"
+  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'; OPEN2 = '/R "C:\Other Dir\c.xll"' }
+  $before = Snapshot
+  $o = Run "kaldir.bat"
+  Check ($o -match '(?m)^DRYRUN: reg delete "[^"]+" /v OPEN1 /f') "deletes OPEN1" $o
+  Check ($o -match '(?m)^DRYRUN: reg add "[^"]+" /v OPEN1 /t REG_SZ /d "/R \\"C:\\Other Dir\\c\.xll\\"" /f') "moves OPEN2 to OPEN1" $o
+  Check ($o -match '(?m)^DRYRUN: reg delete "[^"]+" /v OPEN2 /f') "deletes the old OPEN2" $o
+  Check ($o -notmatch '(?m)^DRYRUN: reg delete "[^"]+" /v OPEN /f') "leaves OPEN alone" $o
+  Check ($o -match ('(?m)^DRYRUN: rmdir /s /q "' + [regex]::Escape($installDir) + '"')) "removes the install folder" $o
+  Check ($o -notmatch 'ServerUrl') "keeps ServerUrl" $o
+  Check ((Snapshot) -eq $before) "the test key is unchanged (dry run wrote nothing)" $o
+
+  Write-Host "kaldir.bat: nothing registered"
+  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"' }
+  $o = Run "kaldir.bat"
+  Check ($o -notmatch '(?m)^DRYRUN: reg ') "no registry write" $o
+
+  Write-Host "kur.bat: no security changes"
+  $text = Get-Content -Raw -LiteralPath (Join-Path $src "kur.bat") -ErrorAction SilentlyContinue
+  Check ($null -ne $text -and $text -notmatch 'Unblock-File' -and $text -notmatch '(?i)Trusted Locations|\\Security\\|Zone\.Identifier"?\s*$') "kur.bat has no Unblock-File, Trust Center or stream removal" ""
+} finally {
+  if (Test-Path $testKey) { Remove-Item $testKey -Recurse -Force }
+  if ((Test-Path "HKCU:\Software\Xkt\Test") -and -not (Get-ChildItem "HKCU:\Software\Xkt\Test")) { Remove-Item "HKCU:\Software\Xkt\Test" -Force }
+  if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+}
+
+if ($failures) { Write-Host "$failures check(s) failed"; exit 1 }
+Write-Host "all checks passed"
+exit 0
