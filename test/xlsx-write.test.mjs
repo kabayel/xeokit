@@ -69,6 +69,7 @@ test("xlsxBlob: two sheets with the add-in parts make a valid zip with every par
   const ext = zip.get("xl/webextensions/webextension1.xml");
   assert.ok(ext.includes(`<we:reference id="${ADDIN_ID}" version="1.0.0.0" store="\\\\sunucu\\eklentiler &amp; &lt;test&gt;" storeType="FileSystem"/>`));
   assert.match(ext, /^<\?xml[^>]*\?><we:webextension xmlns:we="http:\/\/schemas.microsoft.com\/office\/webextensions\/webextension\/2010\/11" id="\{[0-9A-F-]{36}\}">/);
+  assert.ok(ext.includes('<we:properties><we:property name="Office.AutoShowTaskpaneWithDocument" value="true"/></we:properties>'), "auto-show property");
   assert.ok(zip.get("xl/webextensions/taskpanes.xml").includes('<we:taskpane dockstate="right" visibility="1" width="350" row="1">'));
   assert.ok(zip.get("xl/webextensions/_rels/taskpanes.xml.rels").includes(
     'Id="rId1" Type="http://schemas.microsoft.com/office/2011/relationships/webextension" Target="webextension1.xml"'));
