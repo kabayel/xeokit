@@ -321,6 +321,7 @@ if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) fo
 // The server addresses are relative, so the viewer also works under a path behind a proxy (https://host/model/).
 // xeokit-sdk (AGPL-3.0): the bundled copy in lib/xeokit when it exists (lib), otherwise the pinned CDN version.
 const q = new URLSearchParams(location.search);
+const addinMode = q.get("addin") === "1";     // embedded in the Excel task pane (see "add-in mode" below)
 const $ = (id) => document.getElementById(id);
 const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 
@@ -380,7 +381,7 @@ const { Viewer, XKTLoaderPlugin, NavCubePlugin, SectionPlanesPlugin, PointerLens
         DistanceMeasurementsMouseControl, AngleMeasurementsPlugin, AngleMeasurementsMouseControl, math } = await import(sdk);
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-const status = (text) => { $("status").textContent = text; };
+const status = (text) => { $("status").textContent = text; if (addinMode) addinPost({ type: "status", text }); };
 // the 3D canvas is transparent: the background (one colour, or a gradient from the colour above the horizon to the
 // one below it) is the CSS background of the page behind it, set in the settings dialog (⚙ in the bottom bar).
 // xeokit writes premultiplied colours into a transparent canvas: without premultipliedAlpha the browser would
@@ -458,11 +459,12 @@ function showSelection() {
   } else scene.setObjectsSelected([...picked3d], true);
   $("xray").classList.toggle("on", xrayOthers);
 }
-function setSelection(ids) {
+function setSelection(ids, { fromAddin = false } = {}) {
   picked3d.clear();
   for (const id of ids) if (scene.objects[id]) picked3d.add(id);
   showSelection();
   showProperties();
+  if (addinMode && !fromAddin && picked3d.size) addinPicked();     // the user's own selection goes back to Excel
 }
 function toggleSelect(entity, add) {
   const ids = add ? new Set(picked3d) : new Set();
@@ -1236,6 +1238,77 @@ function openXlsDialog(ids) {
   render();
   xlsDlg.hidden = false;
   xlsDlg.querySelector("#xlsSearch").focus();
+}
+
+// ------------------------------------------------------------------------------------------ add-in mode
+// ?addin=1: the page sits in an iframe of the Excel task pane and talks to it with postMessage (same origin only).
+//   page -> pane: { type: "ready" } (file tree known), { type: "picked", rows: [{ label: value }] } (key attributes of
+//   the components the user selected), { type: "status", text }.   pane -> page: { type: "show", rows: [{ header: value }] }.
+// ?addin=1&stub=1 takes the file lookup from window.__findStub(rows) (test/addin-harness.html; no server there).
+const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
+  "UID", "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+function addinPost(msg) {
+  const target = window.parent !== window ? window.parent : null;
+  if (target) target.postMessage(msg, location.origin);
+}
+function addinPicked() {
+  const keys = settingsApi && Array.isArray(settingsApi.keyAttributes) && settingsApi.keyAttributes.length
+    ? settingsApi.keyAttributes : DEFAULT_KEY_ATTRIBUTES;
+  const rows = [];
+  for (const id of picked3d) {
+    const byName = new Map(Object.entries(attributesOf(id)).map(([k, v]) => [canon(k), v]));
+    const row = {};
+    for (const label of keys) {
+      const v = byName.get(canon(label));
+      if (v !== undefined && v !== null && v !== "") row[label] = v;
+    }
+    if (Object.keys(row).length) rows.push(row);
+  }
+  addinPost({ type: "picked", rows });
+}
+async function showRows(rows) {
+  if (!Array.isArray(rows) || !rows.length) { status(tx("Eşleşen bileşen yok.")); return; }
+  let found;
+  try {
+    if (q.get("stub") === "1" && window.__findStub) found = await window.__findStub(rows);
+    else {
+      const r = await fetch("api/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) });
+      found = r.ok ? await r.json() : null;
+    }
+  } catch { found = null; }
+  if (!found) { status(tx("Satırlar aranamadı: sunucuya ulaşılamadı.")); return; }
+  const files = (found.files || []).filter((f) => items.has(f.id));
+  const missing = files.map((f) => f.id).filter((id) => !models.has(id));
+  if (missing.length) {
+    for (const id of missing) picked.add(id);
+    refreshChecks();
+    status(tx("{n} dosya yükleniyor...", { n: missing.length }));
+    await loadMany(missing.map(fileItem));
+    summary();
+    buildTree();
+  }
+  const hits = [];
+  for (const f of files) {
+    const model = models.get(f.id);
+    if (!model) continue;
+    const wanted = f.matches.map((m) => ({ attr: canon(m.attr), value: canon(m.value) }));
+    for (const id of Object.keys(model.objects)) {
+      const byName = new Map(Object.entries(attributesOf(id)).map(([k, v]) => [canon(k), v]));
+      if (wanted.some((w) => byName.has(w.attr) && canon(byName.get(w.attr)) === w.value)) hits.push(id);
+    }
+  }
+  if (!hits.length) { setSelection([], { fromAddin: true }); status(tx("Eşleşen bileşen yok.")); return; }
+  setSelection(hits, { fromAddin: true });
+  fitSelection();
+  status(tx("{n} bileşen seçildi.", { n: picked3d.size }));
+}
+if (addinMode) {
+  showPanel("left", false);
+  showPanel("right", true);
+  window.addEventListener("message", (e) => {
+    if (e.origin !== location.origin || !e.data || e.data.type !== "show") return;
+    showRows(e.data.rows);
+  });
 }
 
 // --------------------------------------------------------------------------------------- context menu
@@ -2471,6 +2544,7 @@ if (tree) {
     name: decodeURIComponent(String(src).split("/").pop()).replace(/\.xkt$/i, ""), bytes: 0 })));
   if (files.length) { summary(); buildTree(); fit(); }
 }
+if (addinMode) addinPost({ type: "ready" });
 window.__xkt = { viewer, sessionColors, palette: () => palette, background: () => background, updates: () => updates, attributesOf, readTableFile, loader, models, sections, distances, angles, setSelection, setMode, picked3d, buildTree };
 </script>
 </body>
