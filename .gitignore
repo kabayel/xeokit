@@ -10,3 +10,8 @@ viewer/stderr.log
 *.log
 .claude-flow/
 addin-catalog/
+addin-xll/bin/
+addin-xll/obj/
+addin-xll/tests/bin/
+addin-xll/tests/obj/
+addin-xll/dist/

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DnaLibrary Name="XKT Model Görüntüleyici" RuntimeVersion="v4.0" Language="C#">
+  <ExternalLibrary Path="XktAddin.dll" ExplicitExports="false" LoadFromBytes="true" Pack="true" IncludePdb="false" />
+</DnaLibrary>
