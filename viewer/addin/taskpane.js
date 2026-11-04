@@ -1,10 +1,11 @@
 // Office glue of the task pane: reads the "Ayarlar" sheet, loads the viewer in the iframe, forwards the selected
 // sheet rows to it.  The decisions live in addin-logic.mjs.
-import { rowsFromRange, readServerSetting } from "./addin-logic.mjs";
+import { rowsFromRange, readServerSetting, selectionWindow } from "./addin-logic.mjs";
 
 const SETTINGS_SHEET = "Ayarlar";
 const DEFAULT_KEYS = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UID",
                       "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+const ROW_LIMIT = 500;   // the server's /api/find limit
 const KEYS_TTL = 10 * 60 * 1000;
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,7 @@ const frame = $("view");
 let serverUrl = null, serverOrigin = null;
 let keyAttributes = DEFAULT_KEYS, keysAt = 0;
 let lastRows = [];
+let selectionSeq = 0;   // a slow older read must not overwrite a newer one
 
 const setStatus = (text) => { $("status").textContent = text; };
 
@@ -56,25 +58,35 @@ function sendRows() {
   frame.contentWindow.postMessage({ type: "show", rows: lastRows }, serverOrigin);
 }
 
-// Current selection -> viewer.
+// Current selection -> viewer.  Rows are read from the used range's columns, so every row lines up with its header.
 async function onSelection() {
   if (!serverUrl) return;
+  const seq = ++selectionSeq;
   try {
     await loadKeyAttributes();
-    const { header, rows } = await Excel.run(async (ctx) => {
+    const data = await Excel.run(async (ctx) => {
       const sheet = ctx.workbook.worksheets.getActiveWorksheet();
       const sel = ctx.workbook.getSelectedRange();
-      const head = sheet.getUsedRange().getRow(0);
-      sel.load("values");
-      head.load("values");
+      const used = sheet.getUsedRange();
+      sel.load("rowIndex,rowCount");
+      used.load("rowIndex,columnIndex,rowCount,columnCount");
       await ctx.sync();
-      return { header: head.values[0], rows: sel.values };
+      const win = selectionWindow(sel, used, used.rowIndex, ROW_LIMIT);
+      if (!win) return null;
+      const head = sheet.getRangeByIndexes(used.rowIndex, used.columnIndex, 1, used.columnCount);
+      const body = sheet.getRangeByIndexes(win.rowIndex, used.columnIndex, win.rowCount, used.columnCount);
+      head.load("values");
+      body.load("values");
+      await ctx.sync();
+      return { header: head.values[0], rows: body.values, capped: win.capped };
     });
-    const found = rowsFromRange(header, rows, keyAttributes);
+    if (seq !== selectionSeq || !data) return;
+    const found = rowsFromRange(data.header, data.rows, keyAttributes);
     if (!found.length) return;
     lastRows = found;
     sendRows();
-  } catch (e) { setStatus("Excel okunamadı: " + (e.message || e)); }
+    if (data.capped) setStatus("İlk " + ROW_LIMIT + " satır gösteriliyor.");
+  } catch (e) { if (seq === selectionSeq) setStatus("Excel okunamadı: " + (e.message || e)); }
 }
 
 window.addEventListener("message", (event) => {

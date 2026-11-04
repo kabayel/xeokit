@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rowsFromRange, findRowIndexes, readServerSetting, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
+import { rowsFromRange, findRowIndexes, readServerSetting, selectionWindow, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
 
 const KEYS = ["Pipeline Reference", "UID", "Name"];
 
@@ -50,4 +50,13 @@ test("readServerSetting reads the B value of the Sunucu row, or null", () => {
   assert.equal(readServerSetting([["Sayfa", "S1"]]), null);
   assert.equal(readServerSetting([["Sunucu", ""]]), null);
   assert.equal(readServerSetting([]), null);
+});
+
+test("selectionWindow: clips to the used range, skips the header, caps the count", () => {
+  const used = { rowIndex: 2, rowCount: 10 };   // rows 2..11, header is row 2
+  assert.deepEqual(selectionWindow({ rowIndex: 5, rowCount: 2 }, used, 2, 500), { rowIndex: 5, rowCount: 2, capped: false });
+  assert.deepEqual(selectionWindow({ rowIndex: 0, rowCount: 1048576 }, used, 2, 4), { rowIndex: 3, rowCount: 4, capped: true });
+  assert.deepEqual(selectionWindow({ rowIndex: 10, rowCount: 100 }, used, 2, 500), { rowIndex: 10, rowCount: 2, capped: false });
+  assert.equal(selectionWindow({ rowIndex: 2, rowCount: 1 }, used, 2, 500), null);     // only the header
+  assert.equal(selectionWindow({ rowIndex: 20, rowCount: 3 }, used, 2, 500), null);    // outside
 });

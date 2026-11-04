@@ -73,3 +73,13 @@ export function readServerSetting(settingsRows) {
   }
   return null;
 }
+
+// Which sheet rows to read for a selection: the selected rows that lie inside the used range, below the header row,
+// at most `limit` of them.  sel/used: { rowIndex, rowCount } (absolute, 0-based).  null when nothing is left.
+export function selectionWindow(sel, used, headerRow, limit) {
+  const start = Math.max(sel.rowIndex, used.rowIndex, headerRow + 1);
+  const end = Math.min(sel.rowIndex + sel.rowCount, used.rowIndex + used.rowCount);   // exclusive
+  if (end <= start) return null;
+  const count = Math.min(end - start, limit);
+  return { rowIndex: start, rowCount: count, capped: end - start > limit };
+}

@@ -742,15 +742,17 @@ const ADDIN_FILES = {
   "addin-logic.mjs": "application/javascript; charset=utf-8",
   "icon-16.png": "image/png", "icon-32.png": "image/png", "icon-64.png": "image/png", "icon-80.png": "image/png",
 };
+const xmlEscape = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 function addinOrigin(req) {
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost").split(",")[0].trim();
+  let host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost").split(",")[0].trim();
+  if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)) host = "localhost";   // goes into XML on a route without a session
   const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
   return (local ? "http" : "https") + "://" + host;
 }
 function serveAddin(req, res, route) {
   const name = route.slice("/addin/".length);
   if (name === "manifest.xml") {
-    const xml = fs.readFileSync(path.join(pageDir, "addin", "manifest.xml"), "utf8").replaceAll("{{ORIGIN}}", addinOrigin(req));
+    const xml = fs.readFileSync(path.join(pageDir, "addin", "manifest.xml"), "utf8").replaceAll("{{ORIGIN}}", xmlEscape(addinOrigin(req)));
     res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Content-Length": Buffer.byteLength(xml),
                          "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     res.end(req.method === "HEAD" ? undefined : xml);
