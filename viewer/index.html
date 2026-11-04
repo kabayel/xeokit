@@ -1082,13 +1082,14 @@ $("propsCfg").onclick = () => openFieldDialog({
 // Right click → "Excel'e aktar": the selected components as a one-sheet .xlsx, one row per component and one
 // column per ticked attribute.  Written in the browser by lib/xlsx-write.mjs (a zip of XML parts, no library).  With a
 // server the workbook can also carry the Excel add-in: "yan yükleme" adds the Ayarlar sheet (the server address the
-// task pane reads), "katalog" also the parts that open the task pane from the shared-folder catalog (addin.store).
+// task pane reads), "katalog" also the parts that open the task pane from the shared-folder catalog (addin.store),
+// "merkezi" the same for an add-in deployed from the Microsoft 365 admin center (no catalog path needed).
 const xlsDlg = document.createElement("div");
 xlsDlg.id = "xlsDlg";
 xlsDlg.hidden = true;
 document.body.append(xlsDlg);
 let xlsChosen = null;                // the column keys ticked last time (this page); null: everything
-let xlsAddin = "sideload";           // the add-in choice last time: "none" | "catalog" | "sideload"
+let xlsAddin = "sideload";           // the add-in choice last time: "none" | "catalog" | "central" | "sideload"
 /** The columns the selected components can be exported with: the fixed ones (id, name, file, pipeline, type),
  *  then every attribute any of them has (the model's and the ones added from Excel); `filled`: how many of the
  *  components have a value. */
@@ -1118,8 +1119,9 @@ function openXlsDialog(ids) {
     const addinRow = !settingsApi ? "" : `<div class="upd-row">${tx("Eklenti:")} <select id="xlsAddin" style="width:auto">
           <option value="none" ${xlsAddin === "none" ? "selected" : ""}>${tx("yok")}</option>
           <option value="catalog" ${xlsAddin === "catalog" ? "selected" : ""} ${store ? "" : `disabled title="${escA(tx("Katalog yolu ayarlı değil (sunucu ayarı addin.store)"))}"`}>${tx("katalog")}</option>
+          <option value="central" ${xlsAddin === "central" ? "selected" : ""}>${tx("merkezi")}</option>
           <option value="sideload" ${xlsAddin === "sideload" ? "selected" : ""}>${tx("yan yükleme")}</option></select>
-          <span class="hint">${tx("Excel eklentisi bu sunucuya bağlansın diye Ayarlar sayfası eklenir; katalogda bölme kendiliğinden açılır.")}</span></div>`;
+          <span class="hint">${tx("Excel eklentisi bu sunucuya bağlansın diye Ayarlar sayfası eklenir; katalog ve merkezi seçiminde bölme dosyayla kendiliğinden açılır.")}</span></div>`;
     xlsDlg.innerHTML = `
       <div class="hd-box" style="width:min(520px,94vw)">
         <h2>${tx("Excel'e aktar")}</h2>
@@ -1162,7 +1164,8 @@ function openXlsDialog(ids) {
         const addin = settingsApi ? xlsAddin : "none";
         const blob = await xlsxBlob({
           sheets: [{ name: tx("Öznitelikler"), rows }, ...(addin === "none" ? [] : [settingsSheet(location.origin)])],
-          ...(addin === "catalog" ? addinParts({ store, manifestId: ADDIN_ID }) : {}),
+          ...(addin === "catalog" ? addinParts({ store, manifestId: ADDIN_ID })
+            : addin === "central" ? addinParts({ store: "EXCatalog", storeType: "EXCatalog", manifestId: ADDIN_ID }) : {}),
         });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -2096,11 +2099,13 @@ function renderUpd() {
   wireUpd();
 }
 /** The Excel add-in templates (server only): an empty "Veri" sheet headed by the key attributes plus the Ayarlar sheet;
- *  the catalog one also opens the task pane by itself (needs the server setting addin.store). */
+ *  the catalog one also opens the task pane by itself (needs the server setting addin.store); the central one does the
+ *  same for an add-in deployed from the Microsoft 365 admin center. */
 function templateButtons() {
   const store = settingsApi && settingsApi.addin && settingsApi.addin.store;
   return `<button id="updTplCatalog" ${store ? `title="${escA(tx("Excel eklentisinin bölmesi katalogdan kendiliğinden açılır"))}"`
       : `disabled title="${escA(tx("Katalog yolu ayarlı değil (sunucu ayarı addin.store)"))}"`}>${tx("Şablon (katalog)")}</button>
+    <button id="updTplCentral" title="${escA(tx("Eklenti Microsoft 365 yönetim merkezinden dağıtılmış olmalı; bölme dosyayla kendiliğinden açılır"))}">${tx("Şablon (merkezi)")}</button>
     <button id="updTplSideload" title="${escA(tx("Excel eklentisi yan yüklenmiş olmalı; şablon sunucu adresini taşır"))}">${tx("Şablon (yan yükleme)")}</button>`;
 }
 async function downloadTemplate(mode) {
@@ -2110,7 +2115,7 @@ async function downloadTemplate(mode) {
     if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || "HTTP " + resp.status);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(await resp.blob());
-    a.download = mode === "catalog" ? "model-sablon-katalog.xlsx" : "model-sablon.xlsx";
+    a.download = { catalog: "model-sablon-katalog.xlsx", central: "model-sablon-merkezi.xlsx" }[mode] || "model-sablon.xlsx";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   } catch (e) { d.message = tx("İndirilemedi: ") + (e.message || e); renderUpd(); }
@@ -2119,6 +2124,7 @@ function wireUpd() {
   const d = updDraft;
   const on = (sel, ev, fn) => updBox.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
   on("#updTplCatalog", "click", () => downloadTemplate("catalog"));
+  on("#updTplCentral", "click", () => downloadTemplate("central"));
   on("#updTplSideload", "click", () => downloadTemplate("sideload"));
   const fail = (e) => { d.message = tx("Okunamadı: ") + (e.message || e); renderUpd(); };
   on("#updPick", "click", () => updBox.querySelector("#updFile").click());

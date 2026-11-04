@@ -98,6 +98,12 @@ test("xlsxBlob: one sheet without extras keeps the plain package; bad sheet name
   assert.ok(zip.get("xl/workbook.xml").includes('<sheet name="a b c  d  " sheetId="1" r:id="rId1"/>'));
 });
 
+test("addinParts: EXCatalog store type for a centrally deployed add-in", () => {
+  const ext = addinParts({ store: "EXCatalog", storeType: "EXCatalog", manifestId: ADDIN_ID }).extraParts[0][1];
+  assert.ok(ext.includes(`<we:reference id="${ADDIN_ID}" version="1.0.0.0" store="EXCatalog" storeType="EXCatalog"/>`));
+  assert.ok(addinParts({ store: "s", manifestId: ADDIN_ID }).extraParts[0][1].includes('storeType="FileSystem"'), "default stays FileSystem");
+});
+
 test("addinParts: a new GUID per call", () => {
   const a = addinParts({ store: "s", manifestId: ADDIN_ID }).extraParts[0][1];
   const b = addinParts({ store: "s", manifestId: ADDIN_ID }).extraParts[0][1];

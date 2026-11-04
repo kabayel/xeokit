@@ -715,21 +715,23 @@ function rebuildIndex(res) {
   }
 }
 
-// GET /api/template.xlsx?mode=catalog|sideload: an empty workbook for the Excel add-in, a "Veri" sheet headed by the key
+// GET /api/template.xlsx?mode=catalog|central|sideload: an empty workbook for the Excel add-in, a "Veri" sheet headed by the key
 // attributes and the Ayarlar sheet with this server's address; "catalog" also opens the task pane from addin.store.
 async function sendTemplate(req, res, mode) {
-  if (!xlsxWrite || (mode === "catalog" && !ADDIN_ID)) return sendJson(res, 503, { error: "şablon modülü yok" });
-  if (mode !== "catalog" && mode !== "sideload") return sendJson(res, 400, { error: "mode: catalog ya da sideload" });
+  const files = { catalog: "model-sablon-katalog.xlsx", central: "model-sablon-merkezi.xlsx", sideload: "model-sablon.xlsx" };
+  if (!xlsxWrite || (mode !== "sideload" && !ADDIN_ID)) return sendJson(res, 503, { error: "şablon modülü yok" });
+  if (!files[mode]) return sendJson(res, 400, { error: "mode: catalog, central ya da sideload" });
   const { xlsxBlob, addinParts, settingsSheet } = xlsxWrite;
   const store = String(readSaved().addin?.store ?? "").trim();
   if (mode === "catalog" && !store) return sendJson(res, 400, { error: "katalog yolu ayarlı değil" });
   const blob = await xlsxBlob({
     sheets: [{ name: "Veri", rows: [keyAttributes()] }, settingsSheet(addinOrigin(req))],
-    ...(mode === "catalog" ? addinParts({ store, manifestId: ADDIN_ID }) : {}),
+    ...(mode === "catalog" ? addinParts({ store, manifestId: ADDIN_ID })
+      : mode === "central" ? addinParts({ store: "EXCatalog", storeType: "EXCatalog", manifestId: ADDIN_ID }) : {}),
   });
   const body = Buffer.from(await blob.arrayBuffer());
   res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Length": body.length,
-                       "Content-Disposition": `attachment; filename="${mode === "catalog" ? "model-sablon-katalog.xlsx" : "model-sablon.xlsx"}"`,
+                       "Content-Disposition": `attachment; filename="${files[mode]}"`,
                        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   res.end(req.method === "HEAD" ? undefined : body);
 }

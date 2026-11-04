@@ -119,12 +119,14 @@ function guid() {
 
 /** The parts that make Excel open the add-in `manifestId` from the shared-folder catalog `store` (a UNC path) in a
  *  task pane on the right when the workbook is opened.  Spread into xlsxBlob's spec. */
-export function addinParts({ store, manifestId }) {
+/** `storeType` FileSystem: a shared-folder catalog (`store` = its UNC path); EXCatalog: an add-in deployed from the
+ *  Microsoft 365 admin center (Integrated apps), where `store` is also "EXCatalog". */
+export function addinParts({ store, manifestId, storeType = "FileSystem" }) {
   const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   return {
     extraParts: [
       ["xl/webextensions/webextension1.xml", `${XML_HEAD}<we:webextension xmlns:we="http://schemas.microsoft.com/office/webextensions/webextension/2010/11" id="{${guid()}}"><we:reference id="${
-        xmlEsc(manifestId)}" version="1.0.0.0" store="${xmlEsc(store)}" storeType="FileSystem"/><we:alternateReferences/><we:properties><we:property name="Office.AutoShowTaskpaneWithDocument" value="true"/></we:properties><we:bindings/><we:snapshot xmlns:r="${R}"/></we:webextension>`],
+        xmlEsc(manifestId)}" version="1.0.0.0" store="${xmlEsc(store)}" storeType="${xmlEsc(storeType)}"/><we:alternateReferences/><we:properties><we:property name="Office.AutoShowTaskpaneWithDocument" value="true"/></we:properties><we:bindings/><we:snapshot xmlns:r="${R}"/></we:webextension>`],
       ["xl/webextensions/taskpanes.xml", `${XML_HEAD}<we:taskpanes xmlns:we="http://schemas.microsoft.com/office/webextensions/taskpanes/2010/11"><we:taskpane dockstate="right" visibility="1" width="350" row="1"><we:webextensionref xmlns:r="${
         R}" r:id="rId1"/></we:taskpane></we:taskpanes>`],
       ["xl/webextensions/_rels/taskpanes.xml.rels", relsXml([{ type: "http://schemas.microsoft.com/office/2011/relationships/webextension", target: "webextension1.xml" }])],
