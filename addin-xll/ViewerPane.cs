@@ -1,0 +1,263 @@
+// Task pane content: a status line above a WebView2 that shows the viewer page and relays its messages.
+// Only pages from the server origin may load, and only their messages are accepted.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace XktAddin
+{
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.AutoDual)]
+    public class ViewerPane : UserControl
+    {
+        readonly Label statusLabel;
+        readonly WebView2 webView;
+        readonly JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        Task initTask;
+        string serverOrigin;   // e.g. "http://localhost:3002"; navigations and messages from elsewhere are refused
+
+        // keyAttributes from the page's "ready" message (null when the page did not send any).
+        public event Action<string[]> Ready;
+        // Text of a "status" message from the page.
+        public event Action<string> Status;
+        // Raw JSON of a "picked" message from the page.
+        public event Action<string> Picked;
+
+        // The server address of the last navigation started (null before the first one).
+        public string ServerUrl { get; private set; }
+
+        public ViewerPane()
+        {
+            webView = new WebView2 { Dock = DockStyle.Fill };
+            statusLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                AutoSize = false,
+                Height = 40,
+                Padding = new Padding(6, 4, 6, 4),
+                BackColor = Color.FromArgb(255, 248, 225),
+                Visible = false,
+            };
+            // Docking runs from the last child to the first: the label takes the top, the WebView2 fills the rest.
+            Controls.Add(webView);
+            Controls.Add(statusLabel);
+        }
+
+        // Starts WebView2 on first use, then loads <serverUrl>/?addin=1.  Never throws: failures are logged and shown.
+        public async Task NavigateAsync(string serverUrl)
+        {
+            string target;
+            try
+            {
+                target = serverUrl.TrimEnd('/') + "/?addin=1";
+                serverOrigin = OriginOf(serverUrl);
+                ServerUrl = serverUrl;
+                if (initTask == null) initTask = InitAsync();
+                await initTask;
+            }
+            catch (Exception ex)
+            {
+                initTask = null;   // WebView2 did not start: let the next call try again
+                ServerUrl = null;
+                Fail(ex);
+                return;
+            }
+            OnUi(() =>
+            {
+                try
+                {
+                    Log.Write("navigate " + target);
+                    webView.CoreWebView2.Navigate(target);
+                }
+                catch (Exception ex)
+                {
+                    ServerUrl = null;
+                    Fail(ex);
+                }
+            });
+        }
+
+        // Sends a ready-made JSON message ({ "type": "show", "rows": [...] }) to the page.
+        public void PostShow(string json)
+        {
+            OnUi(() =>
+            {
+                try
+                {
+                    if (webView.CoreWebView2 == null)
+                    {
+                        Log.Write("show dropped: webview not ready");
+                        return;
+                    }
+                    webView.CoreWebView2.PostWebMessageAsJson(json);
+                }
+                catch (Exception ex)
+                {
+                    Fail(ex);
+                }
+            });
+        }
+
+        // Shows a status line above the page; empty text hides it.
+        public void ShowStatus(string text)
+        {
+            OnUi(() =>
+            {
+                statusLabel.Text = text ?? "";
+                statusLabel.Visible = !string.IsNullOrEmpty(text);
+            });
+        }
+
+        async Task InitAsync()
+        {
+            var dataFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XktExcelAddin", "WebView2");
+            var env = await CoreWebView2Environment.CreateAsync(null, dataFolder);
+            await webView.EnsureCoreWebView2Async(env);
+            var core = webView.CoreWebView2;
+            core.NavigationStarting += OnNavigationStarting;
+            core.NavigationCompleted += OnNavigationCompleted;
+            core.WebMessageReceived += OnWebMessageReceived;
+            core.NewWindowRequested += OnNewWindowRequested;
+            Log.Write("webview started " + env.BrowserVersionString);
+        }
+
+        void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
+        {
+            try
+            {
+                if (IsServerOrigin(OriginOf(e.Uri))) return;
+                e.Cancel = true;
+                Log.Write("blocked navigation " + e.Uri);
+            }
+            catch (Exception ex)
+            {
+                e.Cancel = true;
+                Log.Write("blocked navigation " + e.Uri + " (" + ex.Message + ")");
+            }
+        }
+
+        // Pop-up windows (window.open, target=_blank) get the same origin rule as navigations.
+        void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
+        {
+            try
+            {
+                if (IsServerOrigin(OriginOf(e.Uri))) return;
+                e.Handled = true;
+                Log.Write("blocked window " + e.Uri);
+            }
+            catch (Exception ex)
+            {
+                e.Handled = true;
+                Log.Write("blocked window " + e.Uri + " (" + ex.Message + ")");
+            }
+        }
+
+        void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            try
+            {
+                var uri = webView.CoreWebView2.Source;
+                if (e.IsSuccess)
+                {
+                    Log.Write("navigated " + uri);
+                    return;
+                }
+                Log.Write("navigation failed " + e.WebErrorStatus + " " + uri);
+                if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                    ShowStatus("Sayfa yüklenemedi: " + e.WebErrorStatus);
+            }
+            catch (Exception ex)
+            {
+                Fail(ex);
+            }
+        }
+
+        void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                if (!IsFromServer(e.Source))
+                {
+                    Log.Write("ignored message from " + e.Source);
+                    return;
+                }
+                var json = e.WebMessageAsJson;
+                var message = serializer.DeserializeObject(json) as Dictionary<string, object>;
+                if (message == null) return;
+                switch (Field(message, "type") as string)
+                {
+                    case "ready":
+                        Log.Write("ready");
+                        Ready?.Invoke(Strings(Field(message, "keyAttributes")));
+                        break;
+                    case "status":
+                        var text = Convert.ToString(Field(message, "text")) ?? "";
+                        Log.Write("status " + text);
+                        ShowStatus(text);
+                        Status?.Invoke(text);
+                        break;
+                    case "picked":
+                        Log.Write("picked");
+                        Picked?.Invoke(json);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("webview error " + ex.Message);
+            }
+        }
+
+        // A message source is accepted when it is the server origin itself or a page under it.
+        bool IsFromServer(string source)
+        {
+            if (serverOrigin == null || source == null) return false;
+            return string.Equals(source, serverOrigin, StringComparison.OrdinalIgnoreCase)
+                || source.StartsWith(serverOrigin + "/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        bool IsServerOrigin(string origin) =>
+            serverOrigin != null && string.Equals(origin, serverOrigin, StringComparison.OrdinalIgnoreCase);
+
+        static string OriginOf(string url) => new Uri(url).GetLeftPart(UriPartial.Authority);
+
+        static object Field(Dictionary<string, object> message, string name)
+        {
+            object value;
+            return message.TryGetValue(name, out value) ? value : null;
+        }
+
+        // JSON array of strings -> string[]; anything else -> null.
+        static string[] Strings(object value)
+        {
+            var items = value as IEnumerable;
+            if (items == null || value is string) return null;
+            var list = new List<string>();
+            foreach (var item in items) list.Add(Convert.ToString(item));
+            return list.ToArray();
+        }
+
+        void Fail(Exception ex)
+        {
+            Log.Write("webview error " + ex.Message + " [" + ex.GetType().FullName + "]");
+            ShowStatus("WebView2 başlatılamadı: " + ex.Message);
+        }
+
+        // Runs the action on the pane's UI thread (WebView2 and WinForms controls are bound to it).
+        void OnUi(Action action)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) BeginInvoke(action);
+            else action();
+        }
+    }
+}
