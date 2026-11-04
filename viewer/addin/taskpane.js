@@ -1,0 +1,123 @@
+// Office glue of the task pane: reads the "Ayarlar" sheet, loads the viewer in the iframe, forwards the selected
+// sheet rows to it.  The decisions live in addin-logic.mjs.
+import { rowsFromRange, readServerSetting } from "./addin-logic.mjs";
+
+const SETTINGS_SHEET = "Ayarlar";
+const DEFAULT_KEYS = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UID",
+                      "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+const KEYS_TTL = 10 * 60 * 1000;
+
+const $ = (id) => document.getElementById(id);
+const frame = $("view");
+let serverUrl = null, serverOrigin = null;
+let keyAttributes = DEFAULT_KEYS, keysAt = 0;
+let lastRows = [];
+
+const setStatus = (text) => { $("status").textContent = text; };
+
+// A server address: https, or plain http only on this machine.
+const validServer = (url) => /^https:\/\/[^\s/]/i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+
+async function readSettings() {
+  return Excel.run(async (ctx) => {
+    const sheet = ctx.workbook.worksheets.getItemOrNullObject(SETTINGS_SHEET);
+    await ctx.sync();
+    if (sheet.isNullObject) return null;
+    const range = sheet.getUsedRangeOrNullObject();
+    range.load("values");
+    await ctx.sync();
+    return range.isNullObject ? null : readServerSetting(range.values);
+  });
+}
+
+async function saveSettings(url) {
+  await Excel.run(async (ctx) => {
+    let sheet = ctx.workbook.worksheets.getItemOrNullObject(SETTINGS_SHEET);
+    await ctx.sync();
+    if (sheet.isNullObject) sheet = ctx.workbook.worksheets.add(SETTINGS_SHEET);
+    sheet.getRange("A1:B2").values = [["Sunucu", url], ["Sayfa", ""]];
+    await ctx.sync();
+  });
+}
+
+async function loadKeyAttributes() {
+  if (Date.now() - keysAt < KEYS_TTL) return;
+  try {
+    const res = await fetch(serverUrl.replace(/\/+$/, "") + "/api/settings", { credentials: "include" });
+    const body = res.ok ? await res.json() : null;
+    if (body && Array.isArray(body.keyAttributes) && body.keyAttributes.length) keyAttributes = body.keyAttributes;
+    else keyAttributes = DEFAULT_KEYS;
+  } catch { keyAttributes = DEFAULT_KEYS; }
+  keysAt = Date.now();
+}
+
+function sendRows() {
+  if (!lastRows.length || !frame.contentWindow || !serverOrigin) return;
+  frame.contentWindow.postMessage({ type: "show", rows: lastRows }, serverOrigin);
+}
+
+// Current selection -> viewer.
+async function onSelection() {
+  if (!serverUrl) return;
+  try {
+    await loadKeyAttributes();
+    const { header, rows } = await Excel.run(async (ctx) => {
+      const sheet = ctx.workbook.worksheets.getActiveWorksheet();
+      const sel = ctx.workbook.getSelectedRange();
+      const head = sheet.getUsedRange().getRow(0);
+      sel.load("values");
+      head.load("values");
+      await ctx.sync();
+      return { header: head.values[0], rows: sel.values };
+    });
+    const found = rowsFromRange(header, rows, keyAttributes);
+    if (!found.length) return;
+    lastRows = found;
+    sendRows();
+  } catch (e) { setStatus("Excel okunamadı: " + (e.message || e)); }
+}
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== serverOrigin || event.source !== frame.contentWindow) return;
+  const msg = event.data;
+  if (!msg || typeof msg.type !== "string") return;
+  if (msg.type === "status") setStatus(String(msg.text ?? ""));
+  else if (msg.type === "ready") sendRows();
+  else if (msg.type === "picked") {
+    // Task 5: select the matching sheet rows here (findRowIndexes from addin-logic.mjs).
+    console.log("picked", msg.rows);
+  }
+});
+
+async function start(url) {
+  serverUrl = url.trim().replace(/\/+$/, "");
+  serverOrigin = new URL(serverUrl).origin;
+  $("server").textContent = serverUrl;
+  $("setup").style.display = "none";
+  setStatus("Yükleniyor…");
+  frame.src = serverUrl + "/?addin=1";
+  await loadKeyAttributes();
+  onSelection();
+}
+
+$("setup").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = $("address").value.trim();
+  if (!validServer(url)) return setStatus("Adres https:// ile (veya http://localhost) başlamalı.");
+  try { await saveSettings(url); await start(url); }
+  catch (err) { setStatus("Kaydedilemedi: " + (err.message || err)); }
+});
+
+Office.onReady(async () => {
+  try {
+    await Excel.run(async (ctx) => {
+      ctx.workbook.worksheets.onSelectionChanged.add(onSelection);   // workbook level: sheet switches count too
+      await ctx.sync();
+    });
+    const url = await readSettings();
+    if (url && validServer(url)) return start(url);
+    if (url) setStatus("Ayarlar sayfasındaki adres geçersiz.");
+    else setStatus("Sunucu adresi girin.");
+    $("setup").style.display = "flex";
+  } catch (e) { setStatus("Başlatılamadı: " + (e.message || e)); }
+});

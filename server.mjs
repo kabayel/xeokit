@@ -734,6 +734,33 @@ function sameOrigin(req) {
 
 const redirect = (res, to) => { res.writeHead(302, { Location: to, "Cache-Control": "no-store" }); res.end(); };
 
+// ---- Excel add-in files (viewer/addin) ------------------------------------------------------------------------------
+// A fixed allow-list, so no path from the request ever reaches the file system.  The manifest is the only file that is
+// filled in: {{ORIGIN}} becomes the address the caller used (https, or http only for this machine).
+const ADDIN_FILES = {
+  "taskpane.html": "text/html; charset=utf-8", "taskpane.js": "application/javascript; charset=utf-8",
+  "addin-logic.mjs": "application/javascript; charset=utf-8",
+  "icon-16.png": "image/png", "icon-32.png": "image/png", "icon-64.png": "image/png", "icon-80.png": "image/png",
+};
+function addinOrigin(req) {
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost").split(",")[0].trim();
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+  return (local ? "http" : "https") + "://" + host;
+}
+function serveAddin(req, res, route) {
+  const name = route.slice("/addin/".length);
+  if (name === "manifest.xml") {
+    const xml = fs.readFileSync(path.join(pageDir, "addin", "manifest.xml"), "utf8").replaceAll("{{ORIGIN}}", addinOrigin(req));
+    res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Content-Length": Buffer.byteLength(xml),
+                         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    res.end(req.method === "HEAD" ? undefined : xml);
+    return true;
+  }
+  if (!Object.hasOwn(ADDIN_FILES, name)) return false;
+  sendFile(res, path.join(pageDir, "addin", name), ADDIN_FILES[name]);
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   if (user && !authorized(req)) {
     setTimeout(() => { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="pyiviewcad"' }); res.end(); }, 500);
@@ -747,6 +774,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (route === "/i18n.js" && req.method !== "POST")   // the languages: every page, also the login and install pages
     return sendFile(res, path.join(pageDir, "i18n.js"), "application/javascript; charset=utf-8");
+  if (route.startsWith("/addin/") && (req.method === "GET" || req.method === "HEAD")) {   // Excel add-in: manifest and task pane, no session, no data
+    const sent = serveAddin(req, res, route);
+    if (sent) return;
+  }
   await ensureDb();
   if (!pool && dbConfigured()) {                 // configured, not reachable: say so instead of a bare error
     if (route.startsWith("/api/")) return sendJson(res, 503, { error: "Veritabanına bağlanılamıyor: " + (dbError || "bağlanıyor") });

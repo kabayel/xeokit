@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { rowsFromRange, findRowIndexes, readServerSetting, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
+
+const KEYS = ["Pipeline Reference", "UID", "Name"];
+
+test("ADDIN_ID is a GUID v4 and canon strips punctuation", () => {
+  assert.match(ADDIN_ID, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(canon("Pipeline-Reference_1"), "PIPELINEREFERENCE1");
+  assert.equal(canon(null), "");
+});
+
+test("rowsFromRange: numbers become text, only key columns are kept", () => {
+  const rows = rowsFromRange(["Pipeline Reference", "Other"], [[1234, "x"]], KEYS);
+  assert.deepEqual(rows, [{ "Pipeline Reference": "1234" }]);
+});
+
+test("rowsFromRange: header row inside the selection is skipped", () => {
+  const header = ["Pipeline Reference", "Name"];
+  assert.deepEqual(rowsFromRange(header, [header, ["P-1", "a"]], KEYS), [{ "Pipeline Reference": "P-1", Name: "a" }]);
+});
+
+test("rowsFromRange: rows with every key empty are skipped", () => {
+  const rows = rowsFromRange(["UID", "Name"], [["", null], ["u1", ""]], KEYS);
+  assert.deepEqual(rows, [{ UID: "u1" }]);
+});
+
+test("rowsFromRange: Uid and UID are one key, first column wins", () => {
+  const rows = rowsFromRange(["Uid", "UID"], [["first", "second"]], KEYS);
+  assert.deepEqual(rows, [{ UID: "first" }]);
+});
+
+test("rowsFromRange: no key column gives no rows", () => {
+  assert.deepEqual(rowsFromRange(["Foo"], [["a"]], KEYS), []);
+});
+
+test("findRowIndexes returns every matching row, excluding the header", () => {
+  const values = [["Pipeline Reference", "x"], ["P-1", 1], ["P-2", 2], ["p 1", 3]];
+  assert.deepEqual(findRowIndexes(values, 0, [{ "Pipeline Reference": "P-1" }]), [1, 3]);
+});
+
+test("findRowIndexes: all keys of the picked row must match; no key column gives []", () => {
+  const values = [["UID", "Name"], ["u1", "a"], ["u1", "b"]];
+  assert.deepEqual(findRowIndexes(values, 0, [{ UID: "u1", Name: "b" }]), [2]);
+  assert.deepEqual(findRowIndexes(values, 0, [{ Missing: "u1" }]), []);
+});
+
+test("readServerSetting reads the B value of the Sunucu row, or null", () => {
+  assert.equal(readServerSetting([["Sayfa", ""], ["Sunucu", "  https://x.example  "]]), "https://x.example");
+  assert.equal(readServerSetting([["Sayfa", "S1"]]), null);
+  assert.equal(readServerSetting([["Sunucu", ""]]), null);
+  assert.equal(readServerSetting([]), null);
+});
