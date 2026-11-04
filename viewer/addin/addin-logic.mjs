@@ -22,6 +22,9 @@ function keyColumns(header, keyAttributes) {
   return cols;
 }
 
+// True when at least one header cell names a key attribute (canon comparison).
+export const hasKeyColumn = (header, keyAttributes) => keyColumns(header || [], keyAttributes || []).length > 0;
+
 // Selected sheet rows -> [{ key: value }] for the viewer.
 export function rowsFromRange(header, rows, keyAttributes) {
   const cols = keyColumns(header, keyAttributes);
@@ -44,35 +47,61 @@ export function rowsFromRange(header, rows, keyAttributes) {
 }
 
 // Rows of `values` (0-based, headerRow itself excluded) whose key cells match a picked row, every key of it.
+// Each needed column is put in canon form once, and the rows are grouped by the joined key of each distinct column set,
+// so the cost is rows x columns plus one lookup per pick (not picks x rows x columns).
 export function findRowIndexes(values, headerRow, picked) {
   const header = values[headerRow] || [];
+  const headerCanon = header.map(canon);
+  const colCanon = new Map();                        // column index -> canon cell of every row
+  const column = (index) => {
+    if (!colCanon.has(index)) colCanon.set(index, values.map((row) => canon(row?.[index])));
+    return colCanon.get(index);
+  };
+  const groups = new Map();                          // "i,j,..." column set -> Map(joined canon values -> row indexes)
   const found = new Set();
   for (const pick of picked) {
-    const wanted = [];
-    for (const [key, value] of Object.entries(pick)) {
+    const wanted = new Map();                        // column index -> canon value (first key naming a column wins)
+    for (const [key, value] of Object.entries(pick || {})) {
       if (text(value) === "") continue;
-      const c = canon(key);
-      const index = header.findIndex((h) => canon(h) === c);
-      if (index >= 0) wanted.push({ index, value: canon(value) });
+      const index = headerCanon.indexOf(canon(key));
+      if (index >= 0 && !wanted.has(index)) wanted.set(index, canon(value));
     }
-    if (!wanted.length) continue;
-    values.forEach((row, r) => {
-      if (r !== headerRow && wanted.every((w) => canon(row[w.index]) === w.value)) found.add(r);
-    });
+    if (!wanted.size) continue;
+    const cols = [...wanted.keys()].sort((a, b) => a - b);
+    const sig = cols.join(",");
+    if (!groups.has(sig)) {
+      const cells = cols.map(column), byKey = new Map();
+      for (let r = 0; r < values.length; r++) {
+        if (r === headerRow) continue;
+        const k = cells.map((c) => c[r]).join("\u0000");   // canon text holds letters and digits only
+        if (!byKey.has(k)) byKey.set(k, []);
+        byKey.get(k).push(r);
+      }
+      groups.set(sig, byKey);
+    }
+    for (const r of groups.get(sig).get(cols.map((c) => wanted.get(c)).join("\u0000")) || []) found.add(r);
   }
   return [...found].sort((a, b) => a - b);
 }
 
-// Rows of the "Ayarlar" sheet -> the server address (B of the row whose A is "Sunucu"), or null.
-export function readServerSetting(settingsRows) {
-  for (const row of settingsRows || []) {
-    if (canon(row[0]) === "SUNUCU") {
-      const v = text(row[1]).trim();
-      return v === "" ? null : v;
-    }
-  }
-  return null;
+// Index of the "Ayarlar" row whose A cell is `name` (canon comparison), or -1.
+export function findSettingRow(settingsRows, name) {
+  const want = canon(name);
+  return (settingsRows || []).findIndex((row) => canon(row?.[0]) === want);
 }
+
+const settingValue = (settingsRows, name) => {
+  const i = findSettingRow(settingsRows, name);
+  if (i < 0) return null;
+  const v = text(settingsRows[i][1]).trim();
+  return v === "" ? null : v;
+};
+
+// Rows of the "Ayarlar" sheet -> the server address (B of the row whose A is "Sunucu"), or null.
+export const readServerSetting = (settingsRows) => settingValue(settingsRows, "Sunucu");
+
+// Rows of the "Ayarlar" sheet -> the data sheet name (B of the row whose A is "Sayfa"), or null when empty or missing.
+export const readSheetSetting = (settingsRows) => settingValue(settingsRows, "Sayfa");
 
 // Which sheet rows to read for a selection: the selected rows that lie inside the used range, below the header row,
 // at most `limit` of them.  sel/used: { rowIndex, rowCount } (absolute, 0-based).  null when nothing is left.
@@ -92,4 +121,60 @@ export function makeSelectionGate() {
     leave() { if (depth > 0) depth--; },
     get active() { return depth > 0; },
   };
+}
+
+// ---- viewer side: which model objects a sheet row stands for --------------------------------------------------------
+
+// attrs: the object's attributes, a plain object ({ name: value }) or a Map already keyed by canon(name).
+const canonAttrs = (attrs, canonFn) =>
+  attrs instanceof Map ? attrs : new Map(Object.entries(attrs || {}).map(([k, v]) => [canonFn(k), v]));
+
+// An object stands for a sheet row when every key cell of the row ({ attr, value }) whose attribute the object carries
+// has the object's value (canon comparison).  An object carrying none of the row's attributes does not match.
+export function objectMatchesRow(attrs, rowMatches, canonFn = canon) {
+  const byName = canonAttrs(attrs, canonFn);
+  let carried = 0;
+  for (const { attr, value } of rowMatches) {
+    const a = canonFn(attr);
+    if (!byName.has(a)) continue;
+    carried++;
+    if (canonFn(byName.get(a)) !== canonFn(value)) return false;
+  }
+  return carried > 0;
+}
+
+// objects: [[id, attrs]] (attrs as in objectMatchesRow); rowMatches: Map(row -> [{ attr, value }]).  Returns the ids that
+// match at least one row by objectMatchesRow; a row no object matches that way falls back to objects agreeing with any
+// one of its key cells.
+export function matchObjectsToRows(objects, rowMatches, canonFn = canon) {
+  const rows = new Map();                            // row -> [{ attr, value }] in canon form, without repeats
+  const byCell = new Map();                          // "attr\0value" -> Set(row)
+  for (const [row, list] of rowMatches) {
+    const seen = new Set(), cells = [];
+    for (const m of list) {
+      const attr = canonFn(m.attr), value = canonFn(m.value), k = attr + "\u0000" + value;
+      if (!attr || !value || seen.has(k)) continue;
+      seen.add(k);
+      cells.push({ attr, value });
+      if (!byCell.has(k)) byCell.set(k, new Set());
+      byCell.get(k).add(row);
+    }
+    if (cells.length) rows.set(row, cells);
+  }
+  const attrNames = new Set([...rows.values()].flat().map((c) => c.attr));
+  const strict = new Set(), loose = new Map(), matchedRows = new Set();   // loose: row -> ids agreeing with one cell
+  for (const [id, attrs] of objects) {
+    const byName = canonAttrs(attrs, canonFn);
+    const candidates = new Set();
+    for (const a of attrNames) {
+      if (!byName.has(a)) continue;
+      for (const row of byCell.get(a + "\u0000" + canonFn(byName.get(a))) || []) candidates.add(row);
+    }
+    for (const row of candidates) {
+      if (objectMatchesRow(byName, rows.get(row), canonFn)) { strict.add(id); matchedRows.add(row); }   // canon is idempotent
+      else { if (!loose.has(row)) loose.set(row, []); loose.get(row).push(id); }
+    }
+  }
+  for (const [row, ids] of loose) if (!matchedRows.has(row)) for (const id of ids) strict.add(id);
+  return [...strict];
 }
