@@ -27,6 +27,7 @@ import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
+import { planFile } from "./db/static-file.mjs";
 import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -802,11 +803,11 @@ function authorized(req) {
   return sameText(u, user) && sameText(rest.join(":"), password);
 }
 
-function sendFile(res, file, type, headers = {}) {
-  const stat = fs.statSync(file);
-  res.writeHead(200, { "Content-Type": type, "Content-Length": stat.size, "Cache-Control": "no-cache",
-                       "X-Content-Type-Options": "nosniff", ...headers });
-  fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+function sendFile(req, res, file, type, headers = {}) {
+  const plan = planFile(fs.statSync(file), req.headers, req.method);
+  res.writeHead(plan.status, { ...plan.headers, "Content-Type": type, "X-Content-Type-Options": "nosniff", ...headers });
+  if (!plan.body) return res.end();
+  fs.createReadStream(file, { start: plan.start, end: plan.end }).on("error", () => res.destroy()).pipe(res);
 }
 
 const sendJson = (res, status, body) => {
@@ -857,11 +858,11 @@ function serveAddin(req, res, route) {
   if (Object.hasOwn(ADDIN_DOWNLOADS, name)) {
     const { file, type } = ADDIN_DOWNLOADS[name], full = path.join(pageDir, "addin", file);
     if (!fs.existsSync(full)) { sendJson(res, 404, { error: "paket yok" }); return true; }
-    sendFile(res, full, type, { "Content-Disposition": `attachment; filename="${name}"` });
+    sendFile(req, res, full, type, { "Content-Disposition": `attachment; filename="${name}"` });
     return true;
   }
   if (!Object.hasOwn(ADDIN_FILES, name)) return false;
-  sendFile(res, path.join(pageDir, "addin", name), ADDIN_FILES[name]);
+  sendFile(req, res, path.join(pageDir, "addin", name), ADDIN_FILES[name]);
   return true;
 }
 
@@ -877,7 +878,7 @@ const server = http.createServer(async (req, res) => {
     if (!/^application\/json(;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res, 415, { error: "JSON expected" });
   }
   if (route === "/i18n.js" && req.method !== "POST")   // the languages: every page, also the login and install pages
-    return sendFile(res, path.join(pageDir, "i18n.js"), "application/javascript; charset=utf-8");
+    return sendFile(req, res, path.join(pageDir, "i18n.js"), "application/javascript; charset=utf-8");
   if (route.startsWith("/addin/") && (req.method === "GET" || req.method === "HEAD")) {   // Excel add-in: manifest and task pane, no session, no data
     const sent = serveAddin(req, res, route);
     if (sent) return;
@@ -888,7 +889,7 @@ const server = http.createServer(async (req, res) => {
     return sendDbErrorPage(res);
   }
   if (installMode()) {                           // not set up yet: only the wizard
-    if (route === "/install") return sendFile(res, installFile, "text/html; charset=utf-8");
+    if (route === "/install") return sendFile(req, res, installFile, "text/html; charset=utf-8");
     if (req.method === "POST" && route === "/api/install/db") return installDbTest(req, res);
     if (req.method === "POST" && route === "/api/install/mail") return installMailTest(req, res);
     if (req.method === "POST" && route === "/api/install") return install(req, res);
@@ -898,7 +899,7 @@ const server = http.createServer(async (req, res) => {
   if (pool) {                                    // database: log in first, then the viewer and the shares
     const session = await sessionOf(req);
     if (route === "/install") return redirect(res, "/");
-    if (route === "/login") return session ? redirect(res, "/") : sendFile(res, loginFile, "text/html; charset=utf-8");
+    if (route === "/login") return session ? redirect(res, "/") : sendFile(req, res, loginFile, "text/html; charset=utf-8");
     if (req.method === "POST" && route === "/api/login") return login(req, res);
     if (!session) {
       if (route.startsWith("/api/")) return sendJson(res, 401, { error: "giriş gerekli" });
@@ -913,7 +914,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "/api/me") return sendJson(res, 200, publicUser(session));
     if (route === "/api/updates") return req.method === "POST" ? saveUserUpdates(req, res, session) : getUserUpdates(res, session);
     if (req.method === "POST" && route === "/api/account") return updateAccount(req, res, session);
-    if (route === "/admin") return session.isAdmin ? sendFile(res, adminFile, "text/html; charset=utf-8") : redirect(res, "/");
+    if (route === "/admin") return session.isAdmin ? sendFile(req, res, adminFile, "text/html; charset=utf-8") : redirect(res, "/");
     if (route.startsWith("/api/admin/")) {
       if (!session.isAdmin) return sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
       const hit = /^\/api\/admin\/users(?:\/(\d{1,12})(\/password)?)?$/.exec(route);
@@ -941,9 +942,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ...saved, keyAttributes: keyAttributes(), addin: { store: String(saved.addin?.store ?? "") } });
     }
     if (route === "/api/updates") return sendJson(res, 200, { ...readUpdates(), scope: "all" });
-    if (route === "/" || route === "/index.html") return sendFile(res, pageFile, "text/html; charset=utf-8");
-    if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(res, sdkFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/xlsx-write.mjs") return sendFile(res, xlsxWriteFile, "application/javascript; charset=utf-8");
+    if (route === "/" || route === "/index.html") return sendFile(req, res, pageFile, "text/html; charset=utf-8");
+    if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(req, res, sdkFile, "application/javascript; charset=utf-8");
+    if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
     const hit = /^\/api\/xkt\/(x[0-9a-f]+)$/.exec(route);
@@ -952,7 +953,7 @@ const server = http.createServer(async (req, res) => {
       if (!index.size) scan();
       const entry = index.get(hit[1]);
       if (!entry || !fs.existsSync(entry.full)) return sendJson(res, 404, { error: "unknown file (refresh the list)" });
-      return sendFile(res, entry.full, "application/octet-stream");
+      return sendFile(req, res, entry.full, "application/octet-stream");
     }
     sendJson(res, 404, { error: "not found" });
   } catch (e) {
