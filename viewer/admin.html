@@ -187,7 +187,9 @@
     $("idxRebuild").disabled = s.building;
     $("idxStatus").textContent = s.building
       ? tx("Kuruluyor: {done} / {total} dosya", { done: s.progress ? s.progress.done : 0, total: s.progress ? s.progress.total : s.total })
-      : tx("{files} dosya, kuruldu: {date} ({ms} ms), {failed} okunamadı", { files: s.files, date: s.builtAt ? when(s.builtAt) : "–", ms: s.ms, failed: s.failed });
+      : s.ms > 0     // the duration only when the server measured one
+        ? tx("{files} dosya, kuruldu: {date} ({ms} ms), {failed} okunamadı", { files: s.files, date: s.builtAt ? when(s.builtAt) : "–", ms: s.ms, failed: s.failed })
+        : tx("{files} dosya, kuruldu: {date}, {failed} okunamadı", { files: s.files, date: s.builtAt ? when(s.builtAt) : "–", failed: s.failed });
   }
   $("idxRebuild").onclick = async () => {
     $("idxRebuild").disabled = true;

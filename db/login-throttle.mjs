@@ -46,8 +46,9 @@ export function createThrottle({ limit = 5, windowMs = 15 * 60 * 1000, now = Dat
   };
 }
 
-/** The caller's address: the first x-forwarded-for entry (cPanel / LiteSpeed proxy), else the socket's. */
+/** The caller's address: the last x-forwarded-for entry, the one the nearest proxy (cPanel / LiteSpeed) appended, else
+ *  the socket's. Earlier entries come from the client and can be forged; the proxy must append (or overwrite) its own. */
 export function clientAddress(req) {
-  const forwarded = String(req.headers?.["x-forwarded-for"] ?? "").split(",")[0].trim();
+  const forwarded = String(req.headers?.["x-forwarded-for"] ?? "").split(",").pop().trim();
   return forwarded || req.socket?.remoteAddress || "";
 }

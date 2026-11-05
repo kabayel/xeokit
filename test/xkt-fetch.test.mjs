@@ -59,8 +59,8 @@ test("a 200 on the retry restarts the buffer", async () => {
 test("gives up after retries", async () => {
   const fetch = fakeFetch([
     { status: 200, chunks: [[1]], failAfter: 1 },
-    { status: 206, chunks: [[2]], failAfter: 1 },
-    { status: 206, chunks: [[3]], failAfter: 1 },
+    { status: 206, headers: { "content-range": "bytes 1-2/3" }, chunks: [[2]], failAfter: 1 },
+    { status: 206, headers: { "content-range": "bytes 2-2/3" }, chunks: [[3]], failAfter: 1 },
   ]);
   await assert.rejects(fetchXkt("/m.xkt", { fetch, retries: 2 }), /connection dropped/);
   assert.equal(fetch.requests.length, 3);
@@ -71,4 +71,44 @@ test("non-2xx first response", async () => {
   const seen = [];
   await assert.rejects(fetchXkt("/m.xkt", { fetch, onStatus: (s) => seen.push(s) }), /getXKT error: 401/);
   assert.deepEqual(seen, [401]);
+});
+
+test("a fatal status on a retry reaches onStatus and rejects", async () => {
+  const fetch = fakeFetch([
+    { status: 200, headers: { "content-length": "6" }, chunks: [[1, 2, 3]], failAfter: 1 },
+    { status: 401, chunks: [] },
+  ]);
+  const seen = [];
+  await assert.rejects(fetchXkt("/m.xkt", { fetch, onStatus: (s) => seen.push(s) }), /getXKT error: 401/);
+  assert.deepEqual(seen, [200, 401]);
+  assert.equal(fetch.requests.length, 2);
+});
+
+test("a 416 on a retry after every byte arrived completes the download", async () => {
+  const fetch = fakeFetch([
+    { status: 200, headers: { "content-length": "3" }, chunks: [[1, 2, 3]], failAfter: 1 },
+    { status: 416, headers: { "content-range": "bytes */3" }, chunks: [] },
+  ]);
+  const seen = [];
+  const buf = await fetchXkt("/m.xkt", { fetch, onStatus: (s) => seen.push(s) });
+  assert.deepEqual(bytes(buf), [1, 2, 3]);
+  assert.equal(fetch.requests[1].headers.range, "bytes=3-");
+  assert.deepEqual(seen, [200]);
+});
+
+test("a 416 on a retry before the end still fails", async () => {
+  const fetch = fakeFetch([
+    { status: 200, headers: { "content-length": "6" }, chunks: [[1, 2, 3]], failAfter: 1 },
+    { status: 416, headers: { "content-range": "bytes */6" }, chunks: [] },
+  ]);
+  await assert.rejects(fetchXkt("/m.xkt", { fetch }), /getXKT error: 416/);
+});
+
+test("a 206 whose Content-Range does not start at the received length rejects", async () => {
+  const fetch = fakeFetch([
+    { status: 200, headers: { "content-length": "6" }, chunks: [[1, 2, 3]], failAfter: 1 },
+    { status: 206, headers: { "content-range": "bytes 0-5/6" }, chunks: [[1, 2, 3, 4, 5, 6]] },
+  ]);
+  await assert.rejects(fetchXkt("/m.xkt", { fetch }), /getXKT error: range/);
+  assert.equal(fetch.requests.length, 2);
 });

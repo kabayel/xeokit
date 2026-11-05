@@ -47,11 +47,12 @@ export function planFile(stat, headers = {}, method = "GET") {
   if (notModified) return { status: 304, headers: out, ...whole, body: false };
 
   let range = null;
+  // If-Range is compared with the ETag only: an HTTP date there never matches, so the whole file is sent (safe).
   const ifRange = headers["if-range"];
   const ifRangeOk = !ifRange || String(ifRange).trim() === etag;
   if (headers.range && ifRangeOk) range = parseRange(headers.range, stat.size);
   if (range === "unsatisfiable") {
-    return { status: 416, headers: { ...out, "Content-Range": `bytes */${stat.size}` }, ...whole, body: false };
+    return { status: 416, headers: { ...out, "Content-Range": `bytes */${stat.size}`, "Content-Length": "0" }, ...whole, body: false };
   }
   if (range) {
     const len = range.end - range.start + 1;

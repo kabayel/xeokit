@@ -67,8 +67,9 @@ test("memory: expired keys are dropped, not kept", () => {
   assert.equal(th.size(), 0);
 });
 
-test("clientAddress: first x-forwarded-for entry, else the socket address", () => {
-  assert.equal(clientAddress({ headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" }, socket: { remoteAddress: "9.9.9.9" } }), "1.2.3.4");
+test("clientAddress: last x-forwarded-for entry (the nearest proxy's), else the socket address", () => {
+  assert.equal(clientAddress({ headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" }, socket: { remoteAddress: "9.9.9.9" } }), "5.6.7.8");
+  assert.equal(clientAddress({ headers: { "x-forwarded-for": " 5.6.7.8 " }, socket: { remoteAddress: "9.9.9.9" } }), "5.6.7.8");
   assert.equal(clientAddress({ headers: {}, socket: { remoteAddress: "9.9.9.9" } }), "9.9.9.9");
   assert.equal(clientAddress({ headers: {} }), "");
 });

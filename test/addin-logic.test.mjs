@@ -165,3 +165,9 @@ test("findRowsByValues: key columns only, canon equality, 3-character floor", ()
   assert.deepEqual(findRowsByValues(values, 0, ["ISOKEY-Unique"], ["1", "DN"]), []);
   assert.deepEqual(findRowsByValues(values, 0, ["ISOKEY-Unique"], ["l u2"]), [2]);
 });
+
+test("findRowsByValues: a picked value equal to a key header text does not select the header row", () => {
+  const values = [["Pipeline Reference", "Name"], ["P-1", "Pipeline Reference"], ["P-2", "b"]];
+  assert.deepEqual(findRowsByValues(values, 0, KEYS, ["Pipeline Reference"]), [1]);   // row 1 carries it as a Name value
+  assert.deepEqual(findRowsByValues(values, 0, KEYS, ["pipeline-reference", "NAME"]), [1]);
+});

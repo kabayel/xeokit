@@ -62,6 +62,7 @@ test("Range past the end: 416", () => {
   const p = planFile(stat, { range: "bytes=999999999-" });
   assert.equal(p.status, 416);
   assert.equal(p.headers["Content-Range"], "bytes */1000");
+  assert.equal(p.headers["Content-Length"], "0");
   assert.equal(p.body, false);
 });
 
@@ -82,4 +83,37 @@ test("HEAD: 200 headers, no body", () => {
   assert.equal(p.status, 200);
   assert.equal(p.headers["Content-Length"], "1000");
   assert.equal(p.body, false);
+});
+
+test("If-None-Match takes precedence over If-Modified-Since: an ETag mismatch is 200 even when the date is fresh", () => {
+  const p = planFile(stat, { "if-none-match": '"other"', "if-modified-since": new Date(1800000000000).toUTCString() });
+  assert.equal(p.status, 200);
+  assert.equal(p.body, true);
+});
+
+test("reversed range bytes=5-2: the header is ignored, whole file", () => {
+  const p = planFile(stat, { range: "bytes=5-2" });
+  assert.equal(p.status, 200);
+  assert.equal(p.start, 0);
+  assert.equal(p.end, 999);
+});
+
+test("HEAD with a matching If-None-Match: 304 without body", () => {
+  const p = planFile(stat, { "if-none-match": ETAG }, "HEAD");
+  assert.equal(p.status, 304);
+  assert.equal(p.body, false);
+});
+
+test("zero-length file: plain GET is 200 with Content-Length 0, any range is 416", () => {
+  const empty = { size: 0, mtimeMs: 1700000000000 };
+  const p = planFile(empty, {});
+  assert.equal(p.status, 200);
+  assert.equal(p.headers["Content-Length"], "0");
+  assert.equal(p.body, false);
+  for (const range of ["bytes=0-", "bytes=0-0", "bytes=-5", "bytes=10-20"]) {
+    const r = planFile(empty, { range });
+    assert.equal(r.status, 416, range);
+    assert.equal(r.headers["Content-Range"], "bytes */0", range);
+    assert.equal(r.body, false, range);
+  }
 });

@@ -301,6 +301,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // Login attempt limit: 5 wrong passwords per 15 minutes per user name and per client address, counted in this process
 // only (a restart forgets them); further tries answer 429 with Retry-After until the oldest failure leaves the window.
 // An attempt is recorded before the password is checked (so parallel requests cannot pass together) and taken back on success.
+// A server error after that reservation (the database query or the session insert fails) leaves one counted attempt.
 const loginThrottle = createThrottle();
 async function login(req, res) {
   try {
@@ -451,7 +452,8 @@ async function listSessions(req, res) {
     createdAt: r.created_at, expiresAt: r.expires_at, current: r.token === mine })));
 }
 
-/** { userId } ends all sessions of that user, { all: true } all but the caller's own; answers { removed }. */
+/** { userId } ends the sessions of that user, { all: true } those of every user; the caller's own session is kept in
+ *  both cases. Answers { removed }. */
 async function revokeSessions(req, res) {
   try {
     const body = await readBody(req, 1024);
@@ -461,8 +463,8 @@ async function revokeSessions(req, res) {
       result = await pool.query("delete from sessions where token <> $1", [mine]);
       for (const t of [...sessions.keys()]) if (t !== mine) sessions.delete(t);
     } else if (Number.isInteger(body.userId)) {
-      result = await pool.query("delete from sessions where user_id = $1", [body.userId]);
-      for (const [t, s] of sessions) if (s.userId === body.userId) sessions.delete(t);
+      result = await pool.query("delete from sessions where user_id = $1 and token <> $2", [body.userId, mine]);
+      for (const [t, s] of sessions) if (s.userId === body.userId && t !== mine) sessions.delete(t);
     } else throw bad("userId veya all gerekli");
     sendJson(res, 200, { removed: result.rowCount });
   } catch (e) {
@@ -986,8 +988,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && route === "/api/settings") return saveSettings(req, res, session);
     if (req.method === "POST" && route === "/api/index/rebuild")
       return session.isAdmin ? rebuildIndex(res) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
-    if (req.method === "GET" && route === "/api/index/status")
-      return session.isAdmin ? sendJson(res, 200, indexStatus()) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+    if (route === "/api/index/status") {      // every method: a non-admin never reaches the open handler below
+      if (!session.isAdmin) return sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+      if (req.method === "GET") return sendJson(res, 200, indexStatus());
+    }
     if (route === "/api/me") return sendJson(res, 200, publicUser(session));
     if (route === "/api/updates") return req.method === "POST" ? saveUserUpdates(req, res, session) : getUserUpdates(res, session);
     if (req.method === "POST" && route === "/api/account") return updateAccount(req, res, session);

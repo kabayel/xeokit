@@ -1296,12 +1296,14 @@ function addinPicked() {
   const rows = [], seen = new Set();     // one row per distinct key set, at most ADDIN_PICK_LIMIT of them
   const values = new Map();              // canon -> first spelling: every value of every picked component, any attribute name
   for (const id of picked3d) {
+    if (rows.length >= ADDIN_PICK_LIMIT && values.size >= ADDIN_VALUE_LIMIT) break;     // both lists are full
     const attrs = attributesOf(id);
     for (const v of Object.values(attrs)) {
       if (values.size >= ADDIN_VALUE_LIMIT) break;
       const text = v === undefined || v === null ? "" : String(v);
       const c = canon(text);
-      if (c.length >= 3 && !values.has(c)) values.set(c, text);
+      // digits-only values (sizes, counts, numeric ids) would match unrelated rows, so they are not sent
+      if (c.length >= 3 && !/^\d+$/.test(c) && !values.has(c)) values.set(c, text);
     }
     if (rows.length >= ADDIN_PICK_LIMIT) continue;
     const byName = new Map(Object.entries(attrs).map(([k, v]) => [canon(k), v]));
@@ -2604,7 +2606,8 @@ $("share").onclick = () => {
 async function renderViews() {
   const ul = $("viewList");
   const list = await get("api/views");
-  if (!list || !list.length) { ul.innerHTML = '<li class="none">' + esc(tx("Kayıtlı görünüm yok.")) + "</li>"; return; }
+  if (!Array.isArray(list)) { ul.innerHTML = '<li class="none">' + esc(tx("Kayıtlı görünümler yüklenemedi.")) + "</li>"; return; }   // the request failed
+  if (!list.length) { ul.innerHTML = '<li class="none">' + esc(tx("Kayıtlı görünüm yok.")) + "</li>"; return; }
   ul.innerHTML = list.map((v) => '<li data-token="' + escA(v.token) + '"><span class="nm" title="' + escA(v.name) + '">' + esc(v.name) +
     '</span><span class="dt">' + esc(new Date(v.createdAt).toLocaleDateString("tr-TR")) + '</span><button data-act="open">' + esc(tx("Aç")) +
     '</button><button data-act="del">' + esc(tx("Sil")) + "</button></li>").join("");
@@ -2619,6 +2622,8 @@ $("viewList").onclick = async (e) => {
     await openShared(s);
     return;
   }
+  const name = btn.closest("li").querySelector(".nm")?.textContent || "";
+  if (!confirm(tx("\"{name}\" silinsin mi? Gönderilmiş bağlantılar da çalışmaz.", { name }))) return;
   const resp = await fetch("api/views/" + encodeURIComponent(token), { method: "DELETE" }).catch(() => null);
   if (resp && resp.status === 401) toLogin();
   $("shareMsg").textContent = resp && resp.ok ? "" : tx("Silinemedi.");

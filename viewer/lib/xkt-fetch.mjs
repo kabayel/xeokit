@@ -9,6 +9,13 @@ function totalFrom(response, start) {
   return length > 0 ? start + length : 0;
 }
 
+// The first byte of a 206 answer (Content-Range "bytes a-b/n"), or NaN when the header is missing or malformed.
+function rangeStart(response) {
+  const m = /^bytes\s+(\d+)-/i.exec(response.headers.get("content-range") || "");
+  return m ? Number(m[1]) : NaN;
+}
+const fatal = (message) => Object.assign(new Error(message), { fatal: true });
+
 export async function fetchXkt(url, { onProgress = null, fetch = globalThis.fetch, retries = 3, onStatus = null } = {}) {
   let chunks = [];
   let received = 0;
@@ -23,8 +30,12 @@ export async function fetchXkt(url, { onProgress = null, fetch = globalThis.fetc
         const headers = { Range: `bytes=${received}-` };
         if (etag) headers["If-Range"] = etag;
         response = await fetch(url, { headers });
+        if (response.status === 416 && total > 0 && received === total) break;   // the drop came after the last byte: done
         if (response.status === 200) { chunks = []; received = 0; }      // the file changed or ranges are ignored: start over
-        else if (response.status !== 206) throw Object.assign(new Error("getXKT error: " + response.status), { fatal: true });
+        else if (response.status !== 206) {
+          if (onStatus) onStatus(response.status);                      // e.g. a 401 mid-download reaches the login redirect
+          throw fatal("getXKT error: " + response.status);
+        } else if (rangeStart(response) !== received) throw fatal("getXKT error: range");   // not the bytes we asked for
       }
       etag = response.headers.get("etag") || etag;
       total = totalFrom(response, received);
