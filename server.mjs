@@ -81,6 +81,7 @@ let xlsxWrite = null, ADDIN_ID = null;
   if (missing.length) console.warn(`Excel templates off (api/template.xlsx answers 503): cannot load ${missing.join(", ")} from ${pageDir}`);
 }
 const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
+const xktFetchFile = path.join(pageDir, "lib", "xkt-fetch.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
@@ -945,6 +946,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "/" || route === "/index.html") return sendFile(req, res, pageFile, "text/html; charset=utf-8");
     if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(req, res, sdkFile, "application/javascript; charset=utf-8");
     if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
+    if (route === "/lib/xkt-fetch.mjs") return sendFile(req, res, xktFetchFile, "application/javascript; charset=utf-8");
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
     const hit = /^\/api\/xkt\/(x[0-9a-f]+)$/.exec(route);

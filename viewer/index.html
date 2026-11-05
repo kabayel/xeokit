@@ -311,6 +311,7 @@
   </div>
 </div>
 <script type="module">
+import { fetchXkt } from "./lib/xkt-fetch.mjs";                                          // resumable model download
 import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
 import { ADDIN_ID, matchObjectsToRows } from "./addin/addin-logic.mjs";
 const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
@@ -424,16 +425,8 @@ const xktSource = {
   getManifest(src, ok, error) { fetch(src).then((r) => r.json()).then(ok, (e) => error(String(e))); },
   getMetaModel(src, ok, error) { fetch(src).then((r) => r.json()).then(ok, (e) => error(String(e))); },
   getXKT(src, ok, error) {
-    const request = new XMLHttpRequest();
-    request.open("GET", src, true);
-    request.responseType = "arraybuffer";
-    request.onprogress = (e) => loadProgress(src, e.loaded, e.lengthComputable ? e.total : 0);
-    request.onload = () => {
-      if (request.status === 401) toLogin();
-      return request.status === 200 ? ok(request.response) : error("getXKT error: " + request.status);
-    };
-    request.onerror = () => error("getXKT error: network");
-    request.send(null);
+    fetchXkt(src, { onProgress: (l, t) => loadProgress(src, l, t), onStatus: (s) => { if (s === 401) toLogin(); } })
+      .then(ok, (e) => error(e.message));
   },
 };
 const loader = new XKTLoaderPlugin(viewer, { dataSource: xktSource });
