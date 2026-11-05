@@ -151,6 +151,12 @@
   #shareDlg .row > span { width: 64px; flex: none; color: var(--muted); }
   #shareDlg .row input[type=text] { flex: 1; min-width: 0; padding: 4px 6px; }
   #shareDlg .row[hidden] { display: none; }
+  #shareDlg .sub { margin-top: 10px; font-weight: 600; }
+  #shareDlg #viewList { list-style: none; margin: 4px 0 0; padding: 0; max-height: 200px; overflow: auto; }
+  #shareDlg #viewList li { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+  #shareDlg #viewList .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #shareDlg #viewList .dt { color: var(--muted); flex: none; }
+  #shareDlg #viewList .none { color: var(--muted); }
   #bgDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
   #bgDlg .row[hidden] { display: none; }
   #bgDlg .row > span { flex: 1; }
@@ -297,12 +303,14 @@
 </div>
 <div id="shareDlg" hidden>
   <div class="dlg">
-    <h2>Paylaş</h2>
+    <h2>Görünümü kaydet / paylaş</h2>
     <div class="hint">Yüklü dosyalar, model ağacı gruplaması, grup renkleri, gizlenen bileşenler, seçim ve kamera bir bağlantıda
       saklanır. Bağlantıyı e-posta ya da mesajla gönderin: açan kullanıcı giriş yaptıktan sonra bu görünümü görür.</div>
     <div class="row"><span>Ad</span><input type="text" id="shareName" maxlength="120" placeholder="ör. G0-D18 hat renkleri"></div>
     <div class="row" id="shareLinkRow" hidden><span>Bağlantı</span><input type="text" id="shareLink" readonly><button id="shareCopy">Kopyala</button></div>
     <div id="shareMsg" class="hint"></div>
+    <div class="sub">Kayıtlı görünümler</div>
+    <ul id="viewList"></ul>
     <div class="bar">
       <span class="right"></span>
       <button id="shareClose">Kapat</button>
@@ -2475,6 +2483,31 @@ $("share").onclick = () => {
                                           : tx("Önce dosya yükleyin.");
   shareDlg.hidden = false;
   $("shareName").focus();
+  renderViews();
+};
+/** The signed-in user's saved views: name, date, "Aç" (open) and "Sil" (delete). */
+async function renderViews() {
+  const ul = $("viewList");
+  const list = await get("api/views");
+  if (!list || !list.length) { ul.innerHTML = '<li class="none">' + esc(tx("Kayıtlı görünüm yok.")) + "</li>"; return; }
+  ul.innerHTML = list.map((v) => '<li data-token="' + escA(v.token) + '"><span class="nm" title="' + escA(v.name) + '">' + esc(v.name) +
+    '</span><span class="dt">' + esc(new Date(v.createdAt).toLocaleDateString("tr-TR")) + '</span><button data-act="open">' + esc(tx("Aç")) +
+    '</button><button data-act="del">' + esc(tx("Sil")) + "</button></li>").join("");
+}
+$("viewList").onclick = async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  const token = btn?.closest("li")?.dataset.token;
+  if (!token) return;
+  if (btn.dataset.act === "open") {
+    const s = await get("api/share/" + encodeURIComponent(token));
+    shareDlg.hidden = true;
+    await openShared(s);
+    return;
+  }
+  const resp = await fetch("api/views/" + encodeURIComponent(token), { method: "DELETE" }).catch(() => null);
+  if (resp && resp.status === 401) toLogin();
+  $("shareMsg").textContent = resp && resp.ok ? "" : tx("Silinemedi.");
+  renderViews();
 };
 $("shareClose").onclick = () => { shareDlg.hidden = true; };
 $("shareMake").onclick = async () => {
@@ -2491,6 +2524,7 @@ $("shareMake").onclick = async () => {
     $("shareMake").hidden = true;
     $("shareMsg").textContent = tx("\"{name}\" kaydedildi. Bağlantıyı kopyalayıp gönderin.", { name: data.name });
     $("shareLink").select();
+    renderViews();
   } catch (e) {
     $("shareMsg").textContent = tx("Paylaşılamadı: ") + e.message;
   }

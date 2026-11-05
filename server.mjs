@@ -533,6 +533,20 @@ async function getShare(res, token) {
   sendJson(res, 200, { name: r.name, owner: r.owner, createdAt: r.created_at, view: r.view });
 }
 
+/** The signed-in user's own saved views, newest first. */
+async function listViews(res, session) {
+  const { rows } = await pool.query(
+    "select token, name, created_at from shared_views where owner_id = $1 order by created_at desc limit 200", [session.userId]);
+  sendJson(res, 200, rows.map((r) => ({ token: r.token, name: r.name, createdAt: r.created_at, url: "/?share=" + r.token })));
+}
+
+/** Deletes one of the signed-in user's own saved views; someone else's (or a missing) token is a 404. */
+async function deleteView(res, session, token) {
+  const r = await pool.query("delete from shared_views where token = $1 and owner_id = $2", [token, session.userId]);
+  if (!r.rowCount) return sendJson(res, 404, { error: "Kayıtlı görünüm bulunamadı." });
+  sendJson(res, 200, { ok: true });
+}
+
 // ------------------------------------------------------------------------------------------ settings
 // the hover information every user sees until he sets his own (same file and shape as the iModel viewer)
 const settingsFile = path.resolve(args.settings || path.join(modelsDir, "viewer-settings.json"));
@@ -990,6 +1004,15 @@ const server = http.createServer(async (req, res) => {
       if (!id && req.method === "POST") return createUser(req, res);
       if (id && req.method === "POST") return pw ? resetPassword(req, res, Number(id)) : updateUser(req, res, session, Number(id));
       return sendJson(res, 405, { error: "method" });
+    }
+    if (route === "/api/views" && req.method === "GET") {
+      try { return await listViews(res, session); }
+      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
+    }
+    const view = /^\/api\/views\/([A-Za-z0-9_-]{10,40})$/.exec(route);
+    if (view && req.method === "DELETE") {
+      try { return await deleteView(res, session, view[1]); }
+      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
     }
     const share = /^\/api\/share\/([A-Za-z0-9_-]{10,40})$/.exec(route);
     if (share && req.method === "GET") {
