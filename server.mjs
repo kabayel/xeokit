@@ -242,19 +242,43 @@ async function install(req, res) {
   }
 }
 
-// Sessions live in memory: a restart logs everybody out (they log in again).  The cookie holds a random token.
+// Sessions are rows of the sessions table (db/init/004-sessions.sql), so a restart or a hosting panel recycling the
+// process keeps everybody logged in; the Map is a cache in front of it.  The cookie holds a random token.
 const SESSION_MS = 12 * 3600 * 1000;
-const sessions = new Map();          // token -> { userId, username, displayName, email, isAdmin, expires }
-const dropSessions = (userId) => { for (const [t, s] of sessions) if (s.userId === userId) sessions.delete(t); };
+const SESSION_SAVE_MS = 10 * 60 * 1000;   // a session in use is extended; the row is updated at most this often
+const sessions = new Map();          // token -> { userId, username, displayName, email, isAdmin, expires, saved }
+const dbQuiet = (sql, params) => pool?.query(sql, params).catch((e) => console.error("session store:", e.message || e));
+const dropSessions = (userId) => {
+  for (const [t, s] of sessions) if (s.userId === userId) sessions.delete(t);
+  dbQuiet("delete from sessions where user_id = $1", [userId]);
+};
+const sessionRow = (u, expires) => ({ userId: Number(u.id), username: u.username, displayName: u.display_name, email: u.email,
+                                      isAdmin: u.is_admin, expires, saved: expires });
 const publicUser = (s) => ({ username: s.username, displayName: s.displayName, email: s.email, isAdmin: s.isAdmin });
 const cookiesOf = (req) => Object.fromEntries(String(req.headers.cookie || "").split(";")
   .map((c) => c.trim().split("=")).filter(([k, v]) => k && v !== undefined).map(([k, ...v]) => [k, v.join("=")]));
-function sessionOf(req) {
+async function sessionOf(req) {
   const token = cookiesOf(req).xkt_session;
-  const s = token && sessions.get(token);
+  if (!token || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  let s = sessions.get(token);
+  if (s && s.expires < Date.now()) { sessions.delete(token); s = null; }
+  if (!s && pool) {                              // not cached (another process, or a restart): the table knows it
+    try {
+      const { rows } = await pool.query(
+        `select s.expires_at, u.id, u.username, u.display_name, u.email, u.is_admin, u.is_active
+           from sessions s join users u on u.id = s.user_id where s.token = $1`, [token]);
+      const r = rows[0];
+      if (!r || !r.is_active || new Date(r.expires_at).getTime() < Date.now()) return null;
+      s = sessionRow(r, new Date(r.expires_at).getTime());
+      sessions.set(token, s);
+    } catch (e) { console.error("session store:", e.message || e); return null; }
+  }
   if (!s) return null;
-  if (s.expires < Date.now()) { sessions.delete(token); return null; }
   s.expires = Date.now() + SESSION_MS;           // in use: it stays
+  if (s.expires - s.saved > SESSION_SAVE_MS) {   // written back now and then, not on every request
+    s.saved = s.expires;
+    dbQuiet("update sessions set expires_at = to_timestamp($2 / 1000.0) where token = $1", [token, s.expires]);
+  }
   return s;
 }
 function setSessionCookie(req, res, token, maxAge) {
@@ -275,8 +299,9 @@ async function login(req, res) {
     if (!ok) { await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
     for (const [t, s] of sessions) if (s.expires < Date.now()) sessions.delete(t);
     const token = crypto.randomBytes(24).toString("base64url");
-    const session = { userId: Number(u.id), username: u.username, displayName: u.display_name, email: u.email, isAdmin: u.is_admin,
-                      expires: Date.now() + SESSION_MS };
+    const session = sessionRow(u, Date.now() + SESSION_MS);
+    await pool.query("insert into sessions (token, user_id, expires_at) values ($1, $2, to_timestamp($3 / 1000.0))", [token, session.userId, session.expires]);
+    dbQuiet("delete from sessions where expires_at < now()");
     sessions.set(token, session);
     setSessionCookie(req, res, token, SESSION_MS / 1000);
     await pool.query("update users set last_login_at = now() where id = $1", [u.id]);
@@ -407,7 +432,7 @@ async function resetPassword(req, res, id) {
 
 function logout(req, res) {
   const token = cookiesOf(req).xkt_session;
-  if (token) sessions.delete(token);
+  if (token) { sessions.delete(token); dbQuiet("delete from sessions where token = $1", [token]); }
   setSessionCookie(req, res, "", 0);
   sendJson(res, 200, {});
 }
@@ -862,7 +887,7 @@ const server = http.createServer(async (req, res) => {
     return redirect(res, "/install");
   }
   if (pool) {                                    // database: log in first, then the viewer and the shares
-    const session = sessionOf(req);
+    const session = await sessionOf(req);
     if (route === "/install") return redirect(res, "/");
     if (route === "/login") return session ? redirect(res, "/") : sendFile(res, loginFile, "text/html; charset=utf-8");
     if (req.method === "POST" && route === "/api/login") return login(req, res);

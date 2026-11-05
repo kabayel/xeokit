@@ -325,7 +325,14 @@ if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) fo
 const q = new URLSearchParams(location.search);
 const addinMode = q.get("addin") === "1";     // embedded in the Excel task pane (see "add-in mode" below)
 const $ = (id) => document.getElementById(id);
-const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// A 401 means the login expired (or the server restarted): back to the login page, which returns here afterwards.
+let goingToLogin = false;
+function toLogin() {
+  if (goingToLogin) return;
+  goingToLogin = true;
+  location.href = "login?next=" + encodeURIComponent(location.pathname + location.search);
+}
+const get = (u) => fetch(u).then((r) => { if (r.status === 401) toLogin(); return r.ok ? r.json() : null; }).catch(() => null);
 
 // toolbar: icon buttons; the label (title) is shown next to the mouse at once instead of the slow browser tooltip
 const ICONS = {
@@ -421,7 +428,10 @@ const xktSource = {
     request.open("GET", src, true);
     request.responseType = "arraybuffer";
     request.onprogress = (e) => loadProgress(src, e.loaded, e.lengthComputable ? e.total : 0);
-    request.onload = () => (request.status === 200 ? ok(request.response) : error("getXKT error: " + request.status));
+    request.onload = () => {
+      if (request.status === 401) toLogin();
+      return request.status === 200 ? ok(request.response) : error("getXKT error: " + request.status);
+    };
     request.onerror = () => error("getXKT error: network");
     request.send(null);
   },
@@ -1243,6 +1253,7 @@ async function showRowsNow(rows, stale) {
     if (q.get("stub") === "1" && window.__findStub) found = await window.__findStub(rows);
     else {
       const r = await fetch("api/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) });
+      if (r.status === 401) { toLogin(); return; }
       found = r.ok ? await r.json() : null;
     }
   } catch { found = null; }
