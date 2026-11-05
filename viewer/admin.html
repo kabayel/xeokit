@@ -73,6 +73,15 @@
   <button id="idxRebuild">Yeniden kur</button>
 </div>
 
+<div class="box">
+  <h2>Aktif oturumlar</h2>
+  <table id="sessList">
+    <thead><tr><th>Kullanıcı</th><th>Ad</th><th class="hide-s">Açılış</th><th>Bitiş</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <button id="sessAll">Diğer tüm oturumları kapat</button>
+</div>
+
 <script>
   const $ = (id) => document.getElementById(id);
   const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
@@ -185,6 +194,25 @@
     try { renderIndex(await api("api/index/rebuild", {})); idxTimer = setTimeout(loadIndex, 5000); }
     catch (err) { $("idxStatus").textContent = tx("Yapılamadı: ") + err.message; $("idxRebuild").disabled = false; }
   };
+  async function loadSessions() {
+    try {
+      const list = await api("api/admin/sessions");
+      $("sessList").tBodies[0].innerHTML = list.map((s) => `
+        <tr>
+          <td>${esc(s.username)}</td><td>${esc(s.displayName)}</td><td class="hide-s">${when(s.createdAt)}</td><td>${when(s.expiresAt)}</td>
+          <td>${s.current ? "" : `<button data-user="${s.userId}">Kapat</button>`}</td>
+        </tr>`).join("");
+    } catch (err) { msg(tx("Yüklenemedi: ") + esc(err.message), "bad"); }
+  }
+  async function revokeSessions(body) {
+    try {
+      const r = await api("api/admin/sessions/revoke", body);
+      msg(tx("{n} oturum kapatıldı", { n: r.removed }), "ok");
+    } catch (err) { msg(tx("Yapılamadı: ") + esc(err.message), "bad"); }
+    loadSessions();
+  }
+  $("sessList").onclick = (e) => { const b = e.target.closest("button[data-user]"); if (b) revokeSessions({ userId: Number(b.dataset.user) }); };
+  $("sessAll").onclick = () => revokeSessions({ all: true });
   $("logout").onclick = async () => {
     await fetch("api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
     location.replace("login");
@@ -199,6 +227,7 @@
       me.id = (users.find((u) => u.username === me.username) || {}).id;
       render();
       loadIndex();
+      loadSessions();
     } catch (err) { msg(tx("Yüklenemedi: ") + esc(err.message), "bad"); }
   })();
 </script>

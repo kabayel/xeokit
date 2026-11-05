@@ -371,6 +371,12 @@
     ["Yeniden kur", "Rebuild", "Перестроить"],
     ["Kuruluyor: {done} / {total} dosya", "Building: {done} / {total} files", "Построение: {done} / {total} файлов"],
     ["{files} dosya, kuruldu: {date} ({ms} ms), {failed} okunamadı", "{files} files, built: {date} ({ms} ms), {failed} unreadable", "Файлов: {files}, построен: {date} ({ms} мс), не прочитано: {failed}"],
+    ["Aktif oturumlar", "Active sessions", "Активные сессии"],
+    ["Kullanıcı", "User", "Пользователь"],
+    ["Açılış", "Opened", "Начало"],
+    ["Bitiş", "Expires", "Окончание"],
+    ["Diğer tüm oturumları kapat", "Close all other sessions", "Закрыть все остальные сессии"],
+    ["{n} oturum kapatıldı", "{n} sessions closed", "Закрыто сессий: {n}"],
   ];
   const norm = (s) => String(s).replace(/\s+/g, " ").trim();
   const dict = { en: new Map(), ru: new Map() };

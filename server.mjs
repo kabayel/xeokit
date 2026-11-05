@@ -249,14 +249,15 @@ async function install(req, res) {
 // process keeps everybody logged in; the Map is a cache in front of it.  The cookie holds a random token.
 const SESSION_MS = 12 * 3600 * 1000;
 const SESSION_SAVE_MS = 10 * 60 * 1000;   // a session in use is extended; the row is updated at most this often
-const sessions = new Map();          // token -> { userId, username, displayName, email, isAdmin, expires, saved }
+const SESSION_CHECK_MS = 60 * 1000;       // a cached session is checked against the table at most this often (revoked elsewhere)
+const sessions = new Map();          // token -> { userId, username, displayName, email, isAdmin, expires, saved, checked }
 const dbQuiet = (sql, params) => pool?.query(sql, params).catch((e) => console.error("session store:", e.message || e));
 const dropSessions = (userId) => {
   for (const [t, s] of sessions) if (s.userId === userId) sessions.delete(t);
   dbQuiet("delete from sessions where user_id = $1", [userId]);
 };
 const sessionRow = (u, expires) => ({ userId: Number(u.id), username: u.username, displayName: u.display_name, email: u.email,
-                                      isAdmin: u.is_admin, expires, saved: expires });
+                                      isAdmin: u.is_admin, expires, saved: expires, checked: Date.now() });
 const publicUser = (s) => ({ username: s.username, displayName: s.displayName, email: s.email, isAdmin: s.isAdmin });
 const cookiesOf = (req) => Object.fromEntries(String(req.headers.cookie || "").split(";")
   .map((c) => c.trim().split("=")).filter(([k, v]) => k && v !== undefined).map(([k, ...v]) => [k, v.join("=")]));
@@ -265,6 +266,13 @@ async function sessionOf(req) {
   if (!token || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
   let s = sessions.get(token);
   if (s && s.expires < Date.now()) { sessions.delete(token); s = null; }
+  if (s && pool && Date.now() - s.checked > SESSION_CHECK_MS) {   // revoked by another process? the table decides
+    try {
+      const { rows } = await pool.query("select 1 from sessions where token = $1 and expires_at > now()", [token]);
+      if (!rows.length) { sessions.delete(token); return null; }
+      s.checked = Date.now();
+    } catch (e) { console.error("session store:", e.message || e); }   // database unreachable: keep the cached session
+  }
   if (!s && pool) {                              // not cached (another process, or a restart): the table knows it
     try {
       const { rows } = await pool.query(
@@ -424,6 +432,36 @@ async function updateUser(req, res, session, id) {
     if (!u.isActive) dropSessions(u.id);
     for (const s of sessions.values()) if (s.userId === u.id) Object.assign(s, { displayName: u.displayName, email: u.email, isAdmin: u.isAdmin });
     sendJson(res, 200, { user: u });
+  } catch (e) {
+    sendJson(res, e.status || 500, { error: String(e.message || e) });
+  }
+}
+
+/** The open sessions of all users (never the tokens); `current` marks the caller's own. */
+async function listSessions(req, res) {
+  const { rows } = await pool.query(
+    `select s.token, s.user_id, s.created_at, s.expires_at, u.username, u.display_name
+       from sessions s join users u on u.id = s.user_id where s.expires_at > now()
+      order by lower(u.username), s.created_at desc`);
+  const mine = cookiesOf(req).xkt_session;
+  sendJson(res, 200, rows.map((r) => ({ userId: Number(r.user_id), username: r.username, displayName: r.display_name,
+    createdAt: r.created_at, expiresAt: r.expires_at, current: r.token === mine })));
+}
+
+/** { userId } ends all sessions of that user, { all: true } all but the caller's own; answers { removed }. */
+async function revokeSessions(req, res) {
+  try {
+    const body = await readBody(req, 1024);
+    const mine = cookiesOf(req).xkt_session;
+    let result;
+    if (body.all === true) {
+      result = await pool.query("delete from sessions where token <> $1", [mine]);
+      for (const t of [...sessions.keys()]) if (t !== mine) sessions.delete(t);
+    } else if (Number.isInteger(body.userId)) {
+      result = await pool.query("delete from sessions where user_id = $1", [body.userId]);
+      for (const [t, s] of sessions) if (s.userId === body.userId) sessions.delete(t);
+    } else throw bad("userId veya all gerekli");
+    sendJson(res, 200, { removed: result.rowCount });
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
   }
@@ -939,6 +977,11 @@ const server = http.createServer(async (req, res) => {
     if (route === "/admin") return session.isAdmin ? sendFile(req, res, adminFile, "text/html; charset=utf-8") : redirect(res, "/");
     if (route.startsWith("/api/admin/")) {
       if (!session.isAdmin) return sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+      if (route === "/api/admin/sessions") {
+        if (req.method !== "GET") return sendJson(res, 405, { error: "method" });
+        try { return await listSessions(req, res); } catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
+      }
+      if (route === "/api/admin/sessions/revoke") return req.method === "POST" ? revokeSessions(req, res) : sendJson(res, 405, { error: "method" });
       const hit = /^\/api\/admin\/users(?:\/(\d{1,12})(\/password)?)?$/.exec(route);
       if (!hit) return sendJson(res, 404, { error: "not found" });
       const [, id, pw] = hit;
