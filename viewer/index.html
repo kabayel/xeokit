@@ -123,8 +123,8 @@
   .hd-field .hint { width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
   .hd-bar { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   @media (max-width: 640px) { .hd-cols { grid-template-columns: 1fr; } }
-  #groupDlg, #bgDlg, #updDlg, #shareDlg, #accDlg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
-  #groupDlg[hidden], #bgDlg[hidden], #updDlg[hidden], #shareDlg[hidden], #accDlg[hidden] { display: none; }
+  #groupDlg, #bgDlg, #updDlg, #shareDlg, #accDlg, #keysDlg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  #groupDlg[hidden], #bgDlg[hidden], #updDlg[hidden], #shareDlg[hidden], #accDlg[hidden], #keysDlg[hidden] { display: none; }
   #updBox table { border-collapse: collapse; width: 100%; }
   #updBox td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
   #updBox td.w { width: 45%; }
@@ -132,17 +132,25 @@
   #updBox .upd-list { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
   #updBox .upd-report { margin: 6px 0; font-size: 12px; }
   #updBox .upd-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
-  #groupDlg .dlg, #bgDlg .dlg, #shareDlg .dlg, #accDlg .dlg { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 12px 14px; width: min(560px, 94vw);
+  #groupDlg .dlg, #bgDlg .dlg, #shareDlg .dlg, #accDlg .dlg, #keysDlg .dlg { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 12px 14px; width: min(560px, 94vw);
                    max-height: 90vh; overflow: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
-  #groupDlg h2, #bgDlg h2, #shareDlg h2, #accDlg h2 { margin: 0 0 6px; font-size: 15px; }
+  #groupDlg h2, #bgDlg h2, #shareDlg h2, #accDlg h2, #keysDlg h2 { margin: 0 0 6px; font-size: 15px; }
   #groupDlg .lvl { display: flex; gap: 4px; align-items: center; padding: 3px 0; border-top: 1px solid var(--line); }
   #groupDlg .lvl b { width: 22px; color: var(--muted); }
   #groupDlg .lvl select { flex: 1; min-width: 0; }
-  #groupDlg .bar, #bgDlg .bar, #shareDlg .bar, #accDlg .bar { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
-  #groupDlg .bar .right, #bgDlg .bar .right, #shareDlg .bar .right, #accDlg .bar .right { margin-left: auto; }
+  #groupDlg .bar, #bgDlg .bar, #shareDlg .bar, #accDlg .bar, #keysDlg .bar { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  #groupDlg .bar .right, #bgDlg .bar .right, #shareDlg .bar .right, #accDlg .bar .right, #keysDlg .bar .right { margin-left: auto; }
   #bgDlg .dlg { width: min(380px, 94vw); }
   #shareDlg .dlg { width: min(460px, 94vw); }
   #accDlg .dlg { width: min(400px, 94vw); }
+  #keysDlg .dlg { width: min(400px, 94vw); }
+  #keysDlg table { border-collapse: collapse; width: 100%; }
+  #keysDlg td { padding: 3px 4px; border-top: 1px solid var(--line); }
+  #keysDlg td:first-child { white-space: nowrap; width: 1%; padding-right: 14px; }
+  #keysDlg kbd { font: inherit; font-size: 12px; padding: 0 5px; border: 1px solid var(--line); border-radius: 3px; background: rgba(128,128,128,.15); }
+  #propsFilter { width: 100%; box-sizing: border-box; margin-bottom: 4px; padding: 3px 6px; }
+  #props td.val { cursor: pointer; }
+  #props td.val:hover { text-decoration: underline dotted; }
   #accDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   #accDlg .row > span { width: 120px; flex: none; color: var(--muted); }
   #accDlg .row input { flex: 1; min-width: 0; padding: 4px 6px; }
@@ -202,7 +210,7 @@
 </div>
 <div id="right" class="box">
   <h1>Öznitelikler <button class="x" id="closeRight" title="Gizle">×</button><button class="x" id="propsCfg" title="Öznitelik paneli ayarları: gösterilecek alanlar ve sıraları">⚙</button></h1>
-  <div class="body"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
+  <div class="body"><input type="text" id="propsFilter" placeholder="Süz..." autocomplete="off"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
 </div>
 <div id="mode" hidden></div>
 <div id="bar" class="box">
@@ -234,6 +242,7 @@
   <span class="sep"></span>
   <button id="attrUpd" data-icon="table" title="Excel'den öznitelik ekle: modeldekilerden ayrı, geçici öznitelikler"></button>
   <button id="viewCfg" data-icon="gear" title="Ayarlar: arka plan rengi"></button>
+  <button id="help" data-icon="help" title="Klavye kısayolları (?)"></button>
   <span class="sep" id="shareSep" hidden></span>
   <button id="share" data-icon="share" title="Paylaş: bu görünümün bağlantısını oluştur (dosyalar, gruplama, renkler, gizlenenler, kamera)" hidden></button>
   <button id="logout" data-icon="logout" title="Çıkış" hidden></button>
@@ -318,6 +327,22 @@
     </div>
   </div>
 </div>
+<div id="keysDlg" hidden>
+  <div class="dlg">
+    <h2>Klavye kısayolları</h2>
+    <table>
+      <tr><td><kbd>H</kbd> / <kbd>Delete</kbd></td><td>Seçili elemanları gizle</td></tr>
+      <tr><td><kbd>I</kbd></td><td>Yalnız seçili elemanları göster (ayır)</td></tr>
+      <tr><td><kbd>X</kbd></td><td>Diğerlerini saydam yap</td></tr>
+      <tr><td><kbd>F</kbd></td><td>Seçime git</td></tr>
+      <tr><td><kbd>Z</kbd></td><td>Pencere zoom</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Vazgeç / seçim kipine dön</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Gizle / ayır işlemini geri al</td></tr>
+      <tr><td><kbd>?</kbd></td><td>Bu liste</td></tr>
+    </table>
+    <div class="bar"><span class="right"></span><button id="keysClose">Kapat</button></div>
+  </div>
+</div>
 <script type="module">
 import { fetchXkt } from "./lib/xkt-fetch.mjs";                                          // resumable model download
 import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
@@ -367,6 +392,7 @@ const ICONS = {
   table: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h18M3 14.5h18M9 4v16"/><path d="M13 12l3 3M16 12l-3 3" stroke-width="1.4"/>',
   camera: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>',
   share: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.1 1-1.1 1.8"/><path d="M12 17h.01"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
 };
 const btnTip = $("btnTip");
@@ -509,22 +535,69 @@ function showProperties() {
   if (excel.length) html += `<div class="sub">Excel'den <span class="hint">(geçici, modelde yok)</span></div><table>${
     excel.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`;
   $("props").innerHTML = html;                   // a panel hidden with its button stays hidden
+  for (const td of $("props").querySelectorAll("tr > td:nth-child(2)")) { td.className = "val"; td.title = tx("Kopyalamak için tıklayın"); }
+  applyPropsFilter();
 }
+// Filter box above the attributes: hides the rows (also inside "Diğer öznitelikler") without the text; it survives a
+// new selection.  A click on a value copies it.
+let propsFilterText = "";
+function applyPropsFilter() {
+  const root = $("props");
+  for (const tr of root.querySelectorAll("tr")) tr.hidden = !!propsFilterText && !tr.textContent.toLocaleLowerCase("tr").includes(propsFilterText);
+  for (const d of root.querySelectorAll("details")) {
+    const any = !!d.querySelector("tr:not([hidden])");
+    d.hidden = !!propsFilterText && !any;
+    if (propsFilterText && any) d.open = true;
+  }
+}
+$("propsFilter").addEventListener("input", () => { propsFilterText = $("propsFilter").value.trim().toLocaleLowerCase("tr"); applyPropsFilter(); });
+$("props").addEventListener("click", async (e) => {
+  const td = e.target instanceof Element ? e.target.closest("td.val") : null;
+  const v = td ? td.textContent : "";
+  if (!v) return;
+  const shown = v.length > 80 ? v.slice(0, 80) + "..." : v;
+  try { await navigator.clipboard.writeText(v); status(tx("Kopyalandı: {v}", { v: shown })); return; } catch { /* no clipboard API: select the text */ }
+  const range = document.createRange();
+  range.selectNodeContents(td);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* selected, copy by hand */ }
+  status(ok ? tx("Kopyalandı: {v}", { v: shown }) : tx("Kopyalanamadı: metin seçildi, Ctrl+C ile kopyalayın."));
+});
 const fitSelection = () => { if (picked3d.size) fit(scene.getAABB([...picked3d])); };
+// Undo for hide / isolate: each entry is the list of ids that action made invisible (at most 20 entries, no redo).
+const undoStack = [];
+function pushUndo(ids) {
+  if (!ids.length) return;
+  undoStack.push(ids);
+  while (undoStack.length > 20) undoStack.shift();
+}
+function undoHide() {
+  if (!undoStack.length) { status(tx("Geri alınacak gizleme yok.")); return; }
+  const ids = undoStack.pop().filter((id) => scene.objects[id]);
+  scene.setObjectsVisible(ids, true);
+  refreshTreeChecks();
+  status(tx("Gizleme geri alındı ({n} bileşen)", { n: ids.length }));
+}
 function hideSelected() {
   if (!picked3d.size) return;
+  pushUndo([...picked3d].filter((id) => scene.objects[id] && scene.objects[id].visible));
   scene.setObjectsVisible([...picked3d], false);
   setSelection([]);
   refreshTreeChecks();
 }
 function isolateSelected() {
   if (!picked3d.size) return;
+  pushUndo(scene.objectIds.filter((id) => !picked3d.has(id) && scene.objects[id].visible));
   scene.setObjectsVisible(scene.objectIds, false);
   scene.setObjectsVisible([...picked3d], true);
   fitSelection();
   refreshTreeChecks();
 }
 function showAll() {
+  undoStack.length = 0;
   scene.setObjectsVisible(scene.objectIds, true);
   xrayOthers = false;
   showSelection();
@@ -1350,8 +1423,13 @@ $("view").addEventListener("contextmenu", (e) => {
 });
 addEventListener("mousedown", (e) => { if (!menu.contains(e.target)) menu.hidden = true; });
 
+const keysDlg = $("keysDlg");
+$("help").onclick = () => { keysDlg.hidden = false; };
+$("keysClose").onclick = () => { keysDlg.hidden = true; };
+keysDlg.addEventListener("mousedown", (e) => { if (e.target === keysDlg) keysDlg.hidden = true; });
 addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
+  if (!keysDlg.hidden) { if (k === "escape" || k === "?") keysDlg.hidden = true; return; }
   if (!$("groupDlg").hidden) { if (k === "escape") $("groupDlg").hidden = true; return; }
   if (!bgDlg.hidden) { if (k === "escape") bgClose(); return; }
   if (!colorPop.hidden && k === "escape") { colorPop.hidden = true; return; }
@@ -1359,6 +1437,8 @@ addEventListener("keydown", (e) => {
   if (!hoverDlg.hidden) { if (k === "escape") hoverDlg.hidden = true; return; }
   if (!xlsDlg.hidden) { if (k === "escape") xlsDlg.hidden = true; return; }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undoHide(); return; }
+  if (k === "?") { keysDlg.hidden = false; return; }
   if (k === "escape") { menu.hidden = true; setMode("select"); }
   else if (k === "h" || k === "delete") hideSelected();
   else if (k === "i") isolateSelected();
