@@ -156,6 +156,10 @@
     // status line
     ["{n} dosya, {m} eleman", "{n} files, {m} elements", "Файлов: {n}, элементов: {m}"],
     ["{n} dosya yükleniyor...", "Loading {n} files...", "Загрузка файлов: {n}..."],
+    ["{n} dosya yüklenecek (~{mb} MB)", "{n} files to load (~{mb} MB)", "Будет загружено файлов: {n} (~{mb} МБ)"],
+    ["Yükle", "Load", "Загрузить"],
+    ["Vazgeç", "Cancel", "Отмена"],
+    ["Yükleme iptal edildi.", "Loading cancelled.", "Загрузка отменена."],
     ["{n} dosya listelendi: dosya seçin ve 'Seçilenleri yükle'ye basın.", "{n} files listed: choose files and press 'Load selected'.", "Файлов в списке: {n}. Выберите файлы и нажмите «Загрузить выбранные»."],
     ["Klasörde .xkt dosyası yok.", "No .xkt file in the folder.", "В папке нет файлов .xkt."],
     ["Model listesi alınamadı: sayfa XKT sunucusundan (start.bat / start.sh) açılmalı ya da ", "The model list could not be read: open the page from the XKT server (start.bat / start.sh) or ", "Не удалось получить список моделей: откройте страницу с сервера XKT (start.bat / start.sh) или "],

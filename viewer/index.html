@@ -56,6 +56,9 @@
   .sub { margin: 8px 0 3px; font-weight: 600; color: var(--accent); }
   .hint { color: var(--muted); }
   #status { margin-bottom: 2px; }
+  #confirmBar { position: relative; z-index: 20; margin-bottom: 2px; }
+  #confirmBar[hidden] { display: none; }
+  #confirmBar button { margin-left: 4px; }
   #mode { position: absolute; left: 50%; transform: translateX(-50%); bottom: 58px; z-index: 10; background: rgba(24,26,38,.9); color: #fff;
           padding: 4px 10px; border-radius: 4px; font-size: 12px; }
   #mode[hidden] { display: none; }
@@ -186,6 +189,7 @@
   <h1>K-Tech Model View <button class="x" id="closeLeft" title="Gizle">×</button><button class="x" id="account" title="Hesabım: ad, e-posta ve parola" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button></h1>
   <div class="body">
     <div id="status" class="hint">Yükleniyor...</div>
+    <div id="confirmBar" class="hint" hidden><span id="confirmText"></span><button id="confirmYes">Yükle</button><button id="confirmNo">Vazgeç</button></div>
     <div id="files" hidden>
       <div class="sub">Dosyalar <span class="hint">(klasör ve alt klasörler)</span></div>
       <div id="tree"></div>
@@ -1319,6 +1323,7 @@ let showSeq = 0, showRunning = false, showQueued = null;
 async function showRows(rows) {
   showQueued = rows;
   showSeq++;
+  if (confirmPending) confirmPending(false);     // a newer request ends an open question
   if (showRunning) return;
   showRunning = true;
   try {
@@ -1328,6 +1333,19 @@ async function showRows(rows) {
       await showRowsNow(next, () => mine !== showSeq);
     }
   } finally { showRunning = false; }
+}
+const ADDIN_CONFIRM_BYTES = 50 * 1024 * 1024;   // an Excel selection that needs more than this to load asks first
+let confirmPending = null;                      // resolver of the open question, if any
+function askLoad(n, bytes) {
+  if (confirmPending) confirmPending(false);    // a newer question replaces the open one
+  $("confirmText").textContent = tx("{n} dosya yüklenecek (~{mb} MB)", { n, mb: Math.round(bytes / 1048576) });
+  $("confirmBar").hidden = false;
+  return new Promise((resolve) => {
+    const done = (ok) => { if (confirmPending !== done) return; confirmPending = null; $("confirmBar").hidden = true; resolve(ok); };
+    confirmPending = done;
+    $("confirmYes").onclick = () => done(true);
+    $("confirmNo").onclick = () => done(false);
+  });
 }
 async function showRowsNow(rows, stale) {
   if (!Array.isArray(rows) || !rows.length) { status(tx("Eşleşen bileşen yok.")); return; }
@@ -1345,6 +1363,12 @@ async function showRowsNow(rows, stale) {
   const files = (found.files || []).filter((f) => items.has(f.id));
   const missing = files.map((f) => f.id).filter((id) => !models.has(id));
   if (missing.length) {
+    const bytes = missing.reduce((s, id) => s + (items.get(id)?.bytes || 0), 0);
+    if (addinMode && bytes > ADDIN_CONFIRM_BYTES) {
+      const ok = await askLoad(missing.length, bytes);
+      if (stale()) return;                       // superseded: the newer request reports
+      if (!ok) { status(tx("Yükleme iptal edildi.")); return; }
+    }
     for (const id of missing) picked.add(id);
     refreshChecks();
     status(tx("{n} dosya yükleniyor...", { n: missing.length }));
