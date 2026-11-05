@@ -84,6 +84,24 @@ export function findRowIndexes(values, headerRow, picked) {
   return [...found].sort((a, b) => a - b);
 }
 
+// Reverse match by value: rows of `values` (indexes within `values`, like findRowIndexes; headerRow itself excluded) whose cell in
+// a key column (header canon-equal to a key attribute) is canon-equal to one of the picked values, whatever attribute the value
+// came from.  Picked values shorter than 3 characters after canon are ignored.
+export function findRowsByValues(values, headerRow, keys, pickedValues) {
+  const wanted = new Set();
+  for (const v of pickedValues || []) { const c = canon(v); if (c.length >= 3) wanted.add(c); }
+  if (!wanted.size) return [];
+  const keyCanon = new Set((keys || []).map(canon));
+  const cols = [];
+  (values[headerRow] || []).forEach((h, i) => { if (keyCanon.has(canon(h))) cols.push(i); });
+  const found = [];
+  for (let r = 0; r < values.length; r++) {
+    if (r === headerRow) continue;
+    if (cols.some((c) => wanted.has(canon(values[r]?.[c])))) found.push(r);
+  }
+  return found;
+}
+
 // Index of the "Ayarlar" row whose A cell is `name` (canon comparison), or -1.
 export function findSettingRow(settingsRows, name) {
   const want = canon(name);

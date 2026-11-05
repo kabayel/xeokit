@@ -117,6 +117,16 @@ namespace XktAddin.Tests
             Check("FindRowIndexes: numeric cells match their text",
                 Same(Bridge.FindRowIndexes(new[] { R("UID"), R(12345.0) }, 0, new[] { D("UID", "12345") }), 1));
 
+            // FindRowsByValues
+            var rv = new[] { R("ISOKEY-Unique", "Note"), R("L-U1", "x"), R("L-U2", "L-U1") };
+            var rvKeys = new[] { "ISOKEY-Unique" };
+            Check("FindRowsByValues: key columns only, the Note column is not searched",
+                Same(Bridge.FindRowsByValues(rv, 0, rvKeys, new[] { "L-U1" }), 1));
+            Check("FindRowsByValues: values shorter than 3 characters are ignored",
+                Bridge.FindRowsByValues(rv, 0, rvKeys, new[] { "1", "DN" }).Count == 0);
+            Check("FindRowsByValues: canon equality",
+                Same(Bridge.FindRowsByValues(rv, 0, rvKeys, new[] { "l u2" }), 2));
+
             var big = new List<object[]> { R("Pipeline Reference", "UID", "Name") };
             for (int i = 0; i < 50000; i++) big.Add(R("P-" + i, "U-" + i, "N-" + (i % 7)));
             big.Add(R("p 25", "u_25", "n-4"));                                   // a second row for the pick of row 25 (canon equal)

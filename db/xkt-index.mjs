@@ -159,6 +159,11 @@ export function indexUpToDate(index, files, keyAttributes) {
   return files.every((f) => index.files[f.id]?.mtime === f.mtime);
 }
 
+/** Number of files in `index` that could not be read (recorded as failed). */
+export function failedCount(index) {
+  return Object.values(index?.files || {}).filter((f) => f.failed === true).length;
+}
+
 /**
  * Looks the cells of `rows` (objects keyed by column header) up in the index. Columns that are not key attributes
  * are listed in `ignored`; empty cells are skipped; values found in no model are `unmatched`.

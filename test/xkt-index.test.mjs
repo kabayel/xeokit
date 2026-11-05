@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { buildIndexAsync, readXktMetaAsync, readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
+import { buildIndexAsync, readXktMetaAsync, readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex, failedCount } from "../db/xkt-index.mjs";
 
 let dir;
 before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
@@ -182,4 +182,15 @@ test("findResponse adds the tree-item shape to each file and drops files unknown
   assert.deepEqual(res.files, [{ id: "x1", file: "one.xkt", name: "one", bytes: 10, path: "P/one.xkt", matches: [{ row: 0, attr: "UID", value: "a1" }] }]);
   assert.deepEqual(res.unmatched, [{ row: 2, attr: "UID", value: "zz" }]);
   assert.deepEqual(res.ignored, ["Other"]);
+});
+
+test("failedCount counts the files that could not be read", () => {
+  const good = path.join(dir, "fc-good.xkt"), bad = path.join(dir, "fc-bad.xkt");
+  writeXkt(good, metaFor({ UID: "AB-12" }));
+  fs.writeFileSync(bad, Buffer.from([1, 2, 3]));
+  const stat = (f) => fs.statSync(f).mtimeMs;
+  const built = buildIndex({ files: [{ id: "g", full: good, mtime: stat(good) }, { id: "b", full: bad, mtime: stat(bad) }], keyAttributes: ["UID"] });
+  assert.equal(failedCount(built), 1);
+  assert.equal(failedCount(buildIndex({ files: [], keyAttributes: ["UID"] })), 0);
+  assert.equal(failedCount(null), 0);
 });

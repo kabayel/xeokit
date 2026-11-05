@@ -1,6 +1,6 @@
 // Office glue of the task pane: reads the "Ayarlar" sheet, loads the viewer in the iframe, forwards the selected
 // sheet rows to it.  The decisions live in addin-logic.mjs.
-import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findSettingRow, selectionWindow, columnWindow, findRowIndexes,
+import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findSettingRow, selectionWindow, columnWindow, findRowIndexes, findRowsByValues,
          makeSelectionGate } from "./addin-logic.mjs";
 
 const SETTINGS_SHEET = "Ayarlar";
@@ -143,8 +143,9 @@ async function onSelection() {
 const columnName = (n) => { let s = ""; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
 
 // Viewer pick -> select the matching rows of the data sheet (whole used-range width).
-async function selectPicked(picked) {
-  if (!Array.isArray(picked) || !picked.length) return;
+async function selectPicked(picked, values) {
+  const byValue = Array.isArray(values) ? values : [];   // older pages send none
+  if (!Array.isArray(picked) || !(picked.length || byValue.length)) return;
   gate.enter();
   try {
     const count = await Excel.run(async (ctx) => {
@@ -156,7 +157,9 @@ async function selectPicked(picked) {
       if (used.rowCount > REVERSE_MAX_ROWS) return -1;
       used.load("values");
       await ctx.sync();
-      const hits = findRowIndexes(used.values, 0, picked);   // 0-based within values; values[0] is the header
+      // 0-based within values; values[0] is the header.  Key-attribute rows and by-value matches are united.
+      const hits = [...new Set([...findRowIndexes(used.values, 0, picked), ...findRowsByValues(used.values, 0, keyAttributes, byValue)])]
+        .sort((a, b) => a - b);
       if (!hits.length) return 0;
       const first = columnName(used.columnIndex), last = columnName(used.columnIndex + used.columnCount - 1);
       const blocks = [];                                      // runs of consecutive rows -> one A1 block each
@@ -197,7 +200,7 @@ window.addEventListener("message", (event) => {
   if (!msg || typeof msg.type !== "string") return;
   if (msg.type === "status") setStatus(String(msg.text ?? ""));
   else if (msg.type === "ready") onReady();
-  else if (msg.type === "picked") selectPicked(msg.rows);
+  else if (msg.type === "picked") selectPicked(msg.rows, msg.values);
 });
 
 function showSetup(url) {

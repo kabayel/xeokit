@@ -164,6 +164,34 @@ namespace XktAddin
             return found.OrderBy(r => r).ToList();
         }
 
+        // Reverse match by value: rows of `values` (indexes within `values`, like FindRowIndexes; headerRow itself excluded) whose cell in
+        // a key column (header canon-equal to a key attribute) is canon-equal to one of the picked values, whatever attribute the value
+        // came from.  Picked values shorter than 3 characters after Canon are ignored.
+        public static List<int> FindRowsByValues(object[][] values, int headerRow, IList<string> keys, IList<string> pickedValues)
+        {
+            values = values ?? new object[0][];
+            var wanted = new HashSet<string>();
+            foreach (var v in pickedValues ?? new string[0])
+            {
+                var c = Canon(v);
+                if (c.Length >= 3) wanted.Add(c);
+            }
+            var found = new List<int>();
+            if (wanted.Count == 0) return found;
+            var keyCanon = new HashSet<string>((keys ?? new string[0]).Select(Canon));
+            var header = headerRow >= 0 && headerRow < values.Length && values[headerRow] != null ? values[headerRow] : new object[0];
+            var cols = new List<int>();
+            for (int i = 0; i < header.Length; i++) if (keyCanon.Contains(Canon(header[i]))) cols.Add(i);
+            for (int r = 0; r < values.Length; r++)
+            {
+                if (r == headerRow) continue;
+                var row = values[r];
+                if (row == null) continue;
+                if (cols.Any(c => c < row.Length && wanted.Contains(Canon(row[c])))) found.Add(r);
+            }
+            return found;
+        }
+
         // B value (trimmed) of the first "Ayarlar" row whose A cell is `name` (canon comparison); null when missing or empty.
         static string SettingValue(object[][] rows, string name)
         {

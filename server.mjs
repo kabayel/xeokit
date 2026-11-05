@@ -27,7 +27,9 @@ import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
-import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
+import { planFile } from "./db/static-file.mjs";
+import { createThrottle, clientAddress } from "./db/login-throttle.mjs";
+import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(here, ".env"));                // no .env: the environment alone
@@ -80,6 +82,7 @@ let xlsxWrite = null, ADDIN_ID = null;
   if (missing.length) console.warn(`Excel templates off (api/template.xlsx answers 503): cannot load ${missing.join(", ")} from ${pageDir}`);
 }
 const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
+const xktFetchFile = path.join(pageDir, "lib", "xkt-fetch.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
@@ -246,14 +249,15 @@ async function install(req, res) {
 // process keeps everybody logged in; the Map is a cache in front of it.  The cookie holds a random token.
 const SESSION_MS = 12 * 3600 * 1000;
 const SESSION_SAVE_MS = 10 * 60 * 1000;   // a session in use is extended; the row is updated at most this often
-const sessions = new Map();          // token -> { userId, username, displayName, email, isAdmin, expires, saved }
+const SESSION_CHECK_MS = 60 * 1000;       // a cached session is checked against the table at most this often (revoked elsewhere)
+const sessions = new Map();          // token -> { userId, username, displayName, email, isAdmin, expires, saved, checked }
 const dbQuiet = (sql, params) => pool?.query(sql, params).catch((e) => console.error("session store:", e.message || e));
 const dropSessions = (userId) => {
   for (const [t, s] of sessions) if (s.userId === userId) sessions.delete(t);
   dbQuiet("delete from sessions where user_id = $1", [userId]);
 };
 const sessionRow = (u, expires) => ({ userId: Number(u.id), username: u.username, displayName: u.display_name, email: u.email,
-                                      isAdmin: u.is_admin, expires, saved: expires });
+                                      isAdmin: u.is_admin, expires, saved: expires, checked: Date.now() });
 const publicUser = (s) => ({ username: s.username, displayName: s.displayName, email: s.email, isAdmin: s.isAdmin });
 const cookiesOf = (req) => Object.fromEntries(String(req.headers.cookie || "").split(";")
   .map((c) => c.trim().split("=")).filter(([k, v]) => k && v !== undefined).map(([k, ...v]) => [k, v.join("=")]));
@@ -262,6 +266,13 @@ async function sessionOf(req) {
   if (!token || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
   let s = sessions.get(token);
   if (s && s.expires < Date.now()) { sessions.delete(token); s = null; }
+  if (s && pool && Date.now() - s.checked > SESSION_CHECK_MS) {   // revoked by another process? the table decides
+    try {
+      const { rows } = await pool.query("select 1 from sessions where token = $1 and expires_at > now()", [token]);
+      if (!rows.length) { sessions.delete(token); return null; }
+      s.checked = Date.now();
+    } catch (e) { s.checked = Date.now(); console.error("session store:", e.message || e); }   // database unreachable: keep the cached session, retry in a minute
+  }
   if (!s && pool) {                              // not cached (another process, or a restart): the table knows it
     try {
       const { rows } = await pool.query(
@@ -287,16 +298,30 @@ function setSessionCookie(req, res, token, maxAge) {
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Login attempt limit: 5 wrong passwords per 15 minutes per user name and per client address, counted in this process
+// only (a restart forgets them); further tries answer 429 with Retry-After until the oldest failure leaves the window.
+// An attempt is recorded before the password is checked (so parallel requests cannot pass together) and taken back on success.
+// A server error after that reservation (the database query or the session insert fails) leaves one counted attempt.
+const loginThrottle = createThrottle();
 async function login(req, res) {
   try {
     const body = await readBody(req, 4096);
     const username = String(body.username ?? "").trim().slice(0, 64);
     const given = String(body.password ?? "");
+    const keys = ["u:" + username.toLowerCase(), "a:" + clientAddress(req)];
+    const wait = Math.max(...keys.map((k) => { const c = loginThrottle.check(k); return c.blocked ? c.retryAfterSeconds : 0; }));
+    if (wait) {
+      res.setHeader("Retry-After", wait);
+      return sendJson(res, 429, { error: `Çok fazla deneme: ${Math.ceil(wait / 60)} dakika sonra yeniden deneyin.` });
+    }
+    keys.forEach((k) => loginThrottle.fail(k)); // reserved before the first await, so a parallel burst cannot slip past the check
     const { rows } = await pool.query(
       "select id, username, display_name, email, is_admin, password_hash, is_active from users where lower(username) = lower($1)", [username]);
     const u = rows[0];
     const ok = u ? verifyPassword(given, u.password_hash) && u.is_active : (verifyPassword(given, DUMMY_HASH), false);
     if (!ok) { await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
+    loginThrottle.clear(keys[0]);
+    loginThrottle.release(keys[1]);
     for (const [t, s] of sessions) if (s.expires < Date.now()) sessions.delete(t);
     const token = crypto.randomBytes(24).toString("base64url");
     const session = sessionRow(u, Date.now() + SESSION_MS);
@@ -416,6 +441,37 @@ async function updateUser(req, res, session, id) {
   }
 }
 
+/** The open sessions of all users (never the tokens); `current` marks the caller's own. */
+async function listSessions(req, res) {
+  const { rows } = await pool.query(
+    `select s.token, s.user_id, s.created_at, s.expires_at, u.username, u.display_name
+       from sessions s join users u on u.id = s.user_id where s.expires_at > now()
+      order by s.created_at desc`);
+  const mine = cookiesOf(req).xkt_session;
+  sendJson(res, 200, rows.map((r) => ({ userId: Number(r.user_id), username: r.username, displayName: r.display_name,
+    createdAt: r.created_at, expiresAt: r.expires_at, current: r.token === mine })));
+}
+
+/** { userId } ends the sessions of that user, { all: true } those of every user; the caller's own session is kept in
+ *  both cases. Answers { removed }. */
+async function revokeSessions(req, res) {
+  try {
+    const body = await readBody(req, 1024);
+    const mine = cookiesOf(req).xkt_session;
+    let result;
+    if (body.all === true) {
+      result = await pool.query("delete from sessions where token <> $1", [mine]);
+      for (const t of [...sessions.keys()]) if (t !== mine) sessions.delete(t);
+    } else if (Number.isInteger(body.userId)) {
+      result = await pool.query("delete from sessions where user_id = $1 and token <> $2", [body.userId, mine]);
+      for (const [t, s] of sessions) if (s.userId === body.userId && t !== mine) sessions.delete(t);
+    } else throw bad("userId veya all gerekli");
+    sendJson(res, 200, { removed: result.rowCount });
+  } catch (e) {
+    sendJson(res, e.status || 500, { error: String(e.message || e) });
+  }
+}
+
 /** { password? } for user `id`: a new password (made when not given), mailed; the user's sessions end. */
 async function resetPassword(req, res, id) {
   try {
@@ -479,6 +535,20 @@ async function getShare(res, token) {
   if (!rows.length) return sendJson(res, 404, { error: "Paylaşılan görünüm bulunamadı: bağlantı yanlış ya da silinmiş." });
   const r = rows[0];
   sendJson(res, 200, { name: r.name, owner: r.owner, createdAt: r.created_at, view: r.view });
+}
+
+/** The signed-in user's own saved views, newest first. */
+async function listViews(res, session) {
+  const { rows } = await pool.query(
+    "select token, name, created_at from shared_views where owner_id = $1 order by created_at desc limit 200", [session.userId]);
+  sendJson(res, 200, rows.map((r) => ({ token: r.token, name: r.name, createdAt: r.created_at, url: "/?share=" + r.token })));
+}
+
+/** Deletes one of the signed-in user's own saved views; someone else's (or a missing) token is a 404. */
+async function deleteView(res, session, token) {
+  const r = await pool.query("delete from shared_views where token = $1 and owner_id = $2", [token, session.userId]);
+  if (!r.rowCount) return sendJson(res, 404, { error: "Kayıtlı görünüm bulunamadı." });
+  sendJson(res, 200, { ok: true });
 }
 
 // ------------------------------------------------------------------------------------------ settings
@@ -554,6 +624,7 @@ const indexedCount = () => Object.values(attrIndex?.files || {}).filter((f) => !
  *  (yielding to requests; one at a time) and replaces the index when done: returns its promise, or null when nothing
  *  had to be built.  Requests keep using the previous index meanwhile; api/find answers 503 while there is none. */
 let indexBuild = null;
+let indexProgress = null;            // { done, total } while a build runs
 let lastModelRequest = 0;            // a model download in the last seconds pauses the build (the disk is theirs)
 function refreshIndex({ full = false } = {}) {
   const files = [...index].map(([id, e]) => ({ id, full: e.full, mtime: e.mtime }));
@@ -566,6 +637,7 @@ function refreshIndex({ full = false } = {}) {
     pauseWhile: () => Date.now() - lastModelRequest < 2000,
     checkpoint: (partial, n) => {                // saved and used at once; an interrupted build resumes from here
       attrIndex = partial;
+      indexProgress = { done: n, total };
       try { saveIndex(indexFile, partial); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
       console.log(`attribute index: ${n} / ${total} files...`);
     },
@@ -577,9 +649,15 @@ function refreshIndex({ full = false } = {}) {
       console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`);
     })
     .catch((e) => console.error("attribute index failed:", e.message || e))
-    .finally(() => { indexBuild = null; });
+    .finally(() => { indexBuild = null; indexProgress = null; });
   return indexBuild;
 }
+
+/** What the admin page shows: the files indexed, whether a build runs (and how far), when the index was built. */
+const indexStatus = () => ({
+  files: indexedCount(), total: index.size, building: !!indexBuild, progress: indexProgress,
+  builtAt: attrIndex?.builtAt ?? null, ms: lastIndexMs, failed: attrIndex ? failedCount(attrIndex) : 0,
+});
 
 // ------------------------------------------------------------------------- attribute updates from Excel
 const updatesFile = path.resolve(args.updates || path.join(modelsDir, "attribute-updates.json"));
@@ -756,11 +834,11 @@ async function findFiles(req, res) {
 }
 
 // POST /api/index/rebuild: reads every model again (no reuse of the saved index)
-async function rebuildIndex(res) {
+function rebuildIndex(res) {
   try {
     lastTree = scan({ index: false });   // the tree stays current too
-    await (refreshIndex({ full: true }) || Promise.resolve());   // a build already running is awaited instead
-    sendJson(res, 200, { files: indexedCount(), builtAt: attrIndex?.builtAt ?? null, ms: lastIndexMs });
+    refreshIndex({ full: true });        // runs in the background (one already running is kept); poll /api/index/status
+    sendJson(res, 202, { ...indexStatus(), building: true });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message || e) });
   }
@@ -802,11 +880,11 @@ function authorized(req) {
   return sameText(u, user) && sameText(rest.join(":"), password);
 }
 
-function sendFile(res, file, type, headers = {}) {
-  const stat = fs.statSync(file);
-  res.writeHead(200, { "Content-Type": type, "Content-Length": stat.size, "Cache-Control": "no-cache",
-                       "X-Content-Type-Options": "nosniff", ...headers });
-  fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+function sendFile(req, res, file, type, headers = {}) {
+  const plan = planFile(fs.statSync(file), req.headers, req.method);
+  res.writeHead(plan.status, { ...plan.headers, "Content-Type": type, "X-Content-Type-Options": "nosniff", ...headers });
+  if (!plan.body) return res.end();
+  fs.createReadStream(file, { start: plan.start, end: plan.end }).on("error", () => res.destroy()).pipe(res);
 }
 
 const sendJson = (res, status, body) => {
@@ -857,11 +935,11 @@ function serveAddin(req, res, route) {
   if (Object.hasOwn(ADDIN_DOWNLOADS, name)) {
     const { file, type } = ADDIN_DOWNLOADS[name], full = path.join(pageDir, "addin", file);
     if (!fs.existsSync(full)) { sendJson(res, 404, { error: "paket yok" }); return true; }
-    sendFile(res, full, type, { "Content-Disposition": `attachment; filename="${name}"` });
+    sendFile(req, res, full, type, { "Content-Disposition": `attachment; filename="${name}"` });
     return true;
   }
   if (!Object.hasOwn(ADDIN_FILES, name)) return false;
-  sendFile(res, path.join(pageDir, "addin", name), ADDIN_FILES[name]);
+  sendFile(req, res, path.join(pageDir, "addin", name), ADDIN_FILES[name]);
   return true;
 }
 
@@ -877,7 +955,7 @@ const server = http.createServer(async (req, res) => {
     if (!/^application\/json(;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res, 415, { error: "JSON expected" });
   }
   if (route === "/i18n.js" && req.method !== "POST")   // the languages: every page, also the login and install pages
-    return sendFile(res, path.join(pageDir, "i18n.js"), "application/javascript; charset=utf-8");
+    return sendFile(req, res, path.join(pageDir, "i18n.js"), "application/javascript; charset=utf-8");
   if (route.startsWith("/addin/") && (req.method === "GET" || req.method === "HEAD")) {   // Excel add-in: manifest and task pane, no session, no data
     const sent = serveAddin(req, res, route);
     if (sent) return;
@@ -888,7 +966,7 @@ const server = http.createServer(async (req, res) => {
     return sendDbErrorPage(res);
   }
   if (installMode()) {                           // not set up yet: only the wizard
-    if (route === "/install") return sendFile(res, installFile, "text/html; charset=utf-8");
+    if (route === "/install") return sendFile(req, res, installFile, "text/html; charset=utf-8");
     if (req.method === "POST" && route === "/api/install/db") return installDbTest(req, res);
     if (req.method === "POST" && route === "/api/install/mail") return installMailTest(req, res);
     if (req.method === "POST" && route === "/api/install") return install(req, res);
@@ -898,7 +976,7 @@ const server = http.createServer(async (req, res) => {
   if (pool) {                                    // database: log in first, then the viewer and the shares
     const session = await sessionOf(req);
     if (route === "/install") return redirect(res, "/");
-    if (route === "/login") return session ? redirect(res, "/") : sendFile(res, loginFile, "text/html; charset=utf-8");
+    if (route === "/login") return session ? redirect(res, "/") : sendFile(req, res, loginFile, "text/html; charset=utf-8");
     if (req.method === "POST" && route === "/api/login") return login(req, res);
     if (!session) {
       if (route.startsWith("/api/")) return sendJson(res, 401, { error: "giriş gerekli" });
@@ -910,12 +988,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && route === "/api/settings") return saveSettings(req, res, session);
     if (req.method === "POST" && route === "/api/index/rebuild")
       return session.isAdmin ? rebuildIndex(res) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+    if (route === "/api/index/status") {      // every method: a non-admin never reaches the open handler below
+      if (!session.isAdmin) return sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+      if (req.method === "GET") return sendJson(res, 200, indexStatus());
+    }
     if (route === "/api/me") return sendJson(res, 200, publicUser(session));
     if (route === "/api/updates") return req.method === "POST" ? saveUserUpdates(req, res, session) : getUserUpdates(res, session);
     if (req.method === "POST" && route === "/api/account") return updateAccount(req, res, session);
-    if (route === "/admin") return session.isAdmin ? sendFile(res, adminFile, "text/html; charset=utf-8") : redirect(res, "/");
+    if (route === "/admin") return session.isAdmin ? sendFile(req, res, adminFile, "text/html; charset=utf-8") : redirect(res, "/");
     if (route.startsWith("/api/admin/")) {
       if (!session.isAdmin) return sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+      if (route === "/api/admin/sessions") {
+        if (req.method !== "GET") return sendJson(res, 405, { error: "method" });
+        try { return await listSessions(req, res); } catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
+      }
+      if (route === "/api/admin/sessions/revoke") return req.method === "POST" ? revokeSessions(req, res) : sendJson(res, 405, { error: "method" });
       const hit = /^\/api\/admin\/users(?:\/(\d{1,12})(\/password)?)?$/.exec(route);
       if (!hit) return sendJson(res, 404, { error: "not found" });
       const [, id, pw] = hit;
@@ -923,6 +1010,15 @@ const server = http.createServer(async (req, res) => {
       if (!id && req.method === "POST") return createUser(req, res);
       if (id && req.method === "POST") return pw ? resetPassword(req, res, Number(id)) : updateUser(req, res, session, Number(id));
       return sendJson(res, 405, { error: "method" });
+    }
+    if (route === "/api/views" && req.method === "GET") {
+      try { return await listViews(res, session); }
+      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
+    }
+    const view = /^\/api\/views\/([A-Za-z0-9_-]{10,40})$/.exec(route);
+    if (view && req.method === "DELETE") {
+      try { return await deleteView(res, session, view[1]); }
+      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
     }
     const share = /^\/api\/share\/([A-Za-z0-9_-]{10,40})$/.exec(route);
     if (share && req.method === "GET") {
@@ -941,10 +1037,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ...saved, keyAttributes: keyAttributes(), addin: { store: String(saved.addin?.store ?? "") } });
     }
     if (route === "/api/updates") return sendJson(res, 200, { ...readUpdates(), scope: "all" });
-    if (route === "/" || route === "/index.html") return sendFile(res, pageFile, "text/html; charset=utf-8");
-    if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(res, sdkFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/xlsx-write.mjs") return sendFile(res, xlsxWriteFile, "application/javascript; charset=utf-8");
+    if (route === "/" || route === "/index.html") return sendFile(req, res, pageFile, "text/html; charset=utf-8");
+    if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(req, res, sdkFile, "application/javascript; charset=utf-8");
+    if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
+    if (route === "/lib/xkt-fetch.mjs") return sendFile(req, res, xktFetchFile, "application/javascript; charset=utf-8");
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
+    if (route === "/api/index/status") return sendJson(res, 200, indexStatus());
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
     const hit = /^\/api\/xkt\/(x[0-9a-f]+)$/.exec(route);
     if (hit) {
@@ -952,7 +1050,7 @@ const server = http.createServer(async (req, res) => {
       if (!index.size) scan();
       const entry = index.get(hit[1]);
       if (!entry || !fs.existsSync(entry.full)) return sendJson(res, 404, { error: "unknown file (refresh the list)" });
-      return sendFile(res, entry.full, "application/octet-stream");
+      return sendFile(req, res, entry.full, "application/octet-stream");
     }
     sendJson(res, 404, { error: "not found" });
   } catch (e) {

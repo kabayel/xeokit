@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Web.Script.Serialization;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -63,21 +64,23 @@ namespace XktAddin
         public void OnPicked(string json)
         {
             List<Dictionary<string, string>> picked;
+            List<string> pickedValues;
             try
             {
                 picked = PickedRows(json);
+                pickedValues = PickedValues(json);
             }
             catch (Exception ex)
             {
                 Log.Write("picked error " + ex.Message + " [" + ex.GetType().FullName + "]");
                 return;
             }
-            if (picked.Count == 0) return;
-            Log.Write("picked " + picked.Count + " rows");
+            if (picked.Count == 0 && pickedValues.Count == 0) return;
+            Log.Write("picked " + picked.Count + " rows, " + pickedValues.Count + " values");
             selecting = true;
             try
             {
-                SelectRows(picked);
+                SelectRows(picked, pickedValues);
             }
             catch (Exception ex)
             {
@@ -160,7 +163,7 @@ namespace XktAddin
             return true;
         }
 
-        void SelectRows(List<Dictionary<string, string>> picked)
+        void SelectRows(List<Dictionary<string, string>> picked, List<string> pickedValues)
         {
             var workbook = app.ActiveWorkbook;
             if (workbook == null) return;
@@ -176,7 +179,10 @@ namespace XktAddin
                 Log.Write("selected 0 rows: sheet has " + usedRows + " rows");
                 return;
             }
-            var hits = Bridge.FindRowIndexes(Values(used), 0, picked);   // 0-based within the used range; 0 is the header
+            var cells = Values(used);
+            // 0-based within the used range; 0 is the header.  Key-attribute rows and by-value matches are united.
+            var hits = Bridge.FindRowIndexes(cells, 0, picked)
+                .Union(Bridge.FindRowsByValues(cells, 0, KeyAttributes.Current, pickedValues)).OrderBy(r => r).ToList();
             if (hits.Count == 0)
             {
                 pane.ShowStatus("Excel'de eşleşen satır yok");
@@ -221,6 +227,18 @@ namespace XktAddin
                 rows.Add(row);
             }
             return rows;
+        }
+
+        // { "type": "picked", "values": [ "text" ] } -> the texts; a missing or older message gives an empty list.
+        List<string> PickedValues(string json)
+        {
+            var texts = new List<string>();
+            var message = serializer.DeserializeObject(json) as Dictionary<string, object>;
+            object value;
+            if (message == null || !message.TryGetValue("values", out value)) return texts;
+            foreach (var item in value as object[] ?? new object[0])
+                if (item != null) texts.Add(Convert.ToString(item, CultureInfo.InvariantCulture) ?? "");
+            return texts;
         }
 
         // Rows of the workbook's "Ayarlar" sheet (its used range); null when there is no such sheet.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { rowsFromRange, findRowIndexes, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow, columnWindow,
+import { rowsFromRange, findRowIndexes, findRowsByValues, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow, columnWindow,
          makeSelectionGate, objectMatchesRow, matchObjectsToRows, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
 
 const KEYS = ["Pipeline Reference", "UID", "Name"];
@@ -157,4 +157,17 @@ test("manifest.xml carries ADDIN_ID and opens its task pane with the document", 
   const xml = fs.readFileSync(new URL("../viewer/addin/manifest.xml", import.meta.url), "utf8");
   assert.equal(/<Id>([^<]+)<\/Id>/.exec(xml)[1].trim(), ADDIN_ID);
   assert.match(xml, /<TaskpaneId>Office\.AutoShowTaskpaneWithDocument<\/TaskpaneId>/);
+});
+
+test("findRowsByValues: key columns only, canon equality, 3-character floor", () => {
+  const values = [["ISOKEY-Unique", "Note"], ["L-U1", "x"], ["L-U2", "L-U1"]];
+  assert.deepEqual(findRowsByValues(values, 0, ["ISOKEY-Unique"], ["L-U1"]), [1]);   // the Note column is not a key
+  assert.deepEqual(findRowsByValues(values, 0, ["ISOKEY-Unique"], ["1", "DN"]), []);
+  assert.deepEqual(findRowsByValues(values, 0, ["ISOKEY-Unique"], ["l u2"]), [2]);
+});
+
+test("findRowsByValues: a picked value equal to a key header text does not select the header row", () => {
+  const values = [["Pipeline Reference", "Name"], ["P-1", "Pipeline Reference"], ["P-2", "b"]];
+  assert.deepEqual(findRowsByValues(values, 0, KEYS, ["Pipeline Reference"]), [1]);   // row 1 carries it as a Name value
+  assert.deepEqual(findRowsByValues(values, 0, KEYS, ["pipeline-reference", "NAME"]), [1]);
 });
