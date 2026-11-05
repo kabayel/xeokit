@@ -23,6 +23,7 @@ namespace XktAddin
         readonly JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         Task initTask;
         string serverOrigin;   // e.g. "http://localhost:3002"; navigations and messages from elsewhere are refused
+        bool paneError;        // the status line holds the pane's own error (UI thread only); a successful navigation clears it
 
         // keyAttributes from the page's "ready" message (null when the page did not send any).
         public event Action<string[]> Ready;
@@ -67,7 +68,7 @@ namespace XktAddin
             {
                 initTask = null;   // WebView2 did not start: let the next call try again
                 ServerUrl = null;
-                Fail(ex);
+                Fail("WebView2 başlatılamadı: ", ex);
                 return;
             }
             OnUi(() =>
@@ -80,7 +81,7 @@ namespace XktAddin
                 catch (Exception ex)
                 {
                     ServerUrl = null;
-                    Fail(ex);
+                    Fail("Sayfa yüklenemedi: ", ex);
                 }
             });
         }
@@ -101,16 +102,22 @@ namespace XktAddin
                 }
                 catch (Exception ex)
                 {
-                    Fail(ex);
+                    Fail("İleti gönderilemedi: ", ex);
                 }
             });
         }
 
         // Shows a status line above the page; empty text hides it.
-        public void ShowStatus(string text)
+        public void ShowStatus(string text) => SetStatus(text, false);
+
+        // The pane's own failure: shown like a status, and cleared by the next successful navigation.
+        void ShowError(string text) => SetStatus(text, true);
+
+        void SetStatus(string text, bool error)
         {
             OnUi(() =>
             {
+                paneError = error && !string.IsNullOrEmpty(text);
                 statusLabel.Text = text ?? "";
                 statusLabel.Visible = !string.IsNullOrEmpty(text);
             });
@@ -145,13 +152,18 @@ namespace XktAddin
             }
         }
 
-        // Pop-up windows (window.open, target=_blank) get the same origin rule as navigations.
+        // Pop-up windows (window.open, target=_blank) never open: a server page loads in the pane itself, any other is blocked.
         void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
             try
             {
-                if (IsServerOrigin(OriginOf(e.Uri))) return;
                 e.Handled = true;
+                if (IsServerOrigin(OriginOf(e.Uri)))
+                {
+                    Log.Write("window in pane " + e.Uri);
+                    webView.CoreWebView2.Navigate(e.Uri);
+                    return;
+                }
                 Log.Write("blocked window " + e.Uri);
             }
             catch (Exception ex)
@@ -169,15 +181,16 @@ namespace XktAddin
                 if (e.IsSuccess)
                 {
                     Log.Write("navigated " + uri);
+                    if (paneError) ShowStatus("");   // a recovered failure; the page's own status line is left alone
                     return;
                 }
                 Log.Write("navigation failed " + e.WebErrorStatus + " " + uri);
                 if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
-                    ShowStatus("Sayfa yüklenemedi: " + e.WebErrorStatus);
+                    ShowError("Sayfa yüklenemedi: " + e.WebErrorStatus);
             }
             catch (Exception ex)
             {
-                Fail(ex);
+                Fail("Sayfa yüklenemedi: ", ex);
             }
         }
 
@@ -246,10 +259,12 @@ namespace XktAddin
             return list.ToArray();
         }
 
-        void Fail(Exception ex)
+        // Logs the failure and shows it after `prefix`: "WebView2 başlatılamadı: " (the runtime did not start), "Sayfa yüklenemedi: "
+        // (navigation) or "İleti gönderilemedi: " (a message to the page).
+        void Fail(string prefix, Exception ex)
         {
             Log.Write("webview error " + ex.Message + " [" + ex.GetType().FullName + "]");
-            ShowStatus("WebView2 başlatılamadı: " + ex.Message);
+            ShowError(prefix + ex.Message);
         }
 
         // Runs the action on the pane's UI thread (WebView2 and WinForms controls are bound to it).
