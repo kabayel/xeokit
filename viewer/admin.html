@@ -67,6 +67,12 @@
   </table>
 </div>
 
+<div class="box">
+  <h2>Öznitelik dizini</h2>
+  <p id="idxStatus"></p>
+  <button id="idxRebuild">Yeniden kur</button>
+</div>
+
 <script>
   const $ = (id) => document.getElementById(id);
   const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
@@ -159,6 +165,26 @@
     } catch (err) { msg(tx("Oluşturulamadı: ") + esc(err.message), "bad"); }
     $("nMake").disabled = false;
   };
+  let idxTimer = null;
+  async function loadIndex() {
+    clearTimeout(idxTimer);
+    try {
+      const s = await api("api/index/status");
+      renderIndex(s);
+      if (s.building) idxTimer = setTimeout(loadIndex, 5000);
+    } catch (err) { $("idxStatus").textContent = tx("Yüklenemedi: ") + err.message; }
+  }
+  function renderIndex(s) {
+    $("idxRebuild").disabled = s.building;
+    $("idxStatus").textContent = s.building
+      ? tx("Kuruluyor: {done} / {total} dosya", { done: s.progress ? s.progress.done : 0, total: s.progress ? s.progress.total : s.total })
+      : tx("{files} dosya, kuruldu: {date} ({ms} ms), {failed} okunamadı", { files: s.files, date: s.builtAt ? when(s.builtAt) : "–", ms: s.ms, failed: s.failed });
+  }
+  $("idxRebuild").onclick = async () => {
+    $("idxRebuild").disabled = true;
+    try { renderIndex(await api("api/index/rebuild", {})); idxTimer = setTimeout(loadIndex, 5000); }
+    catch (err) { $("idxStatus").textContent = tx("Yapılamadı: ") + err.message; $("idxRebuild").disabled = false; }
+  };
   $("logout").onclick = async () => {
     await fetch("api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
     location.replace("login");
@@ -172,6 +198,7 @@
       await load();
       me.id = (users.find((u) => u.username === me.username) || {}).id;
       render();
+      loadIndex();
     } catch (err) { msg(tx("Yüklenemedi: ") + esc(err.message), "bad"); }
   })();
 </script>

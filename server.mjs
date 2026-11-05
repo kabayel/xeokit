@@ -28,7 +28,7 @@ import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
 import { planFile } from "./db/static-file.mjs";
-import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
+import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(here, ".env"));                // no .env: the environment alone
@@ -556,6 +556,7 @@ const indexedCount = () => Object.values(attrIndex?.files || {}).filter((f) => !
  *  (yielding to requests; one at a time) and replaces the index when done: returns its promise, or null when nothing
  *  had to be built.  Requests keep using the previous index meanwhile; api/find answers 503 while there is none. */
 let indexBuild = null;
+let indexProgress = null;            // { done, total } while a build runs
 let lastModelRequest = 0;            // a model download in the last seconds pauses the build (the disk is theirs)
 function refreshIndex({ full = false } = {}) {
   const files = [...index].map(([id, e]) => ({ id, full: e.full, mtime: e.mtime }));
@@ -568,6 +569,7 @@ function refreshIndex({ full = false } = {}) {
     pauseWhile: () => Date.now() - lastModelRequest < 2000,
     checkpoint: (partial, n) => {                // saved and used at once; an interrupted build resumes from here
       attrIndex = partial;
+      indexProgress = { done: n, total };
       try { saveIndex(indexFile, partial); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
       console.log(`attribute index: ${n} / ${total} files...`);
     },
@@ -579,9 +581,15 @@ function refreshIndex({ full = false } = {}) {
       console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`);
     })
     .catch((e) => console.error("attribute index failed:", e.message || e))
-    .finally(() => { indexBuild = null; });
+    .finally(() => { indexBuild = null; indexProgress = null; });
   return indexBuild;
 }
+
+/** What the admin page shows: the files indexed, whether a build runs (and how far), when the index was built. */
+const indexStatus = () => ({
+  files: indexedCount(), total: index.size, building: !!indexBuild, progress: indexProgress,
+  builtAt: attrIndex?.builtAt ?? null, ms: lastIndexMs, failed: attrIndex ? failedCount(attrIndex) : 0,
+});
 
 // ------------------------------------------------------------------------- attribute updates from Excel
 const updatesFile = path.resolve(args.updates || path.join(modelsDir, "attribute-updates.json"));
@@ -758,11 +766,11 @@ async function findFiles(req, res) {
 }
 
 // POST /api/index/rebuild: reads every model again (no reuse of the saved index)
-async function rebuildIndex(res) {
+function rebuildIndex(res) {
   try {
     lastTree = scan({ index: false });   // the tree stays current too
-    await (refreshIndex({ full: true }) || Promise.resolve());   // a build already running is awaited instead
-    sendJson(res, 200, { files: indexedCount(), builtAt: attrIndex?.builtAt ?? null, ms: lastIndexMs });
+    refreshIndex({ full: true });        // runs in the background (one already running is kept); poll /api/index/status
+    sendJson(res, 202, { ...indexStatus(), building: true });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message || e) });
   }
@@ -912,6 +920,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && route === "/api/settings") return saveSettings(req, res, session);
     if (req.method === "POST" && route === "/api/index/rebuild")
       return session.isAdmin ? rebuildIndex(res) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
+    if (req.method === "GET" && route === "/api/index/status")
+      return session.isAdmin ? sendJson(res, 200, indexStatus()) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
     if (route === "/api/me") return sendJson(res, 200, publicUser(session));
     if (route === "/api/updates") return req.method === "POST" ? saveUserUpdates(req, res, session) : getUserUpdates(res, session);
     if (req.method === "POST" && route === "/api/account") return updateAccount(req, res, session);
@@ -948,6 +958,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
     if (route === "/lib/xkt-fetch.mjs") return sendFile(req, res, xktFetchFile, "application/javascript; charset=utf-8");
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
+    if (route === "/api/index/status") return sendJson(res, 200, indexStatus());
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
     const hit = /^\/api\/xkt\/(x[0-9a-f]+)$/.exec(route);
     if (hit) {

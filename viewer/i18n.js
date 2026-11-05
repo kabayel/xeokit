@@ -367,6 +367,10 @@
     ["(e-posta adresi yok)", "(no e-mail address)", "(нет адреса e-mail)"],
     ["Yapılamadı: ", "Failed: ", "Не удалось: "],
     ["Oluşturulamadı: ", "Could not create: ", "Не удалось создать: "],
+    ["Öznitelik dizini", "Attribute index", "Индекс атрибутов"],
+    ["Yeniden kur", "Rebuild", "Перестроить"],
+    ["Kuruluyor: {done} / {total} dosya", "Building: {done} / {total} files", "Построение: {done} / {total} файлов"],
+    ["{files} dosya, kuruldu: {date} ({ms} ms), {failed} okunamadı", "{files} files, built: {date} ({ms} ms), {failed} unreadable", "Файлов: {files}, построен: {date} ({ms} мс), не прочитано: {failed}"],
   ];
   const norm = (s) => String(s).replace(/\s+/g, " ").trim();
   const dict = { en: new Map(), ru: new Map() };
