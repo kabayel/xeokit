@@ -144,12 +144,21 @@ namespace XktAddin
         }
 
         // The button: navigates to the last server address again.  A WebView2 whose browser process has exited is not re-created here.
+        // Runs from an async void click handler, so nothing may escape it.
         async Task ReconnectAsync()
         {
-            var url = lastServerUrl;
-            if (url == null) return;
-            Log.Write("reconnect " + url);
-            await NavigateAsync(url);
+            try
+            {
+                var url = lastServerUrl;
+                if (url == null) return;
+                Log.Write("reconnect " + url);
+                await NavigateAsync(url);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("reconnect failed " + ex.Message + " [" + ex.GetType().FullName + "]");
+                ShowError("Yeniden bağlanılamadı: " + ex.Message);
+            }
         }
 
         async Task InitAsync()
@@ -167,10 +176,16 @@ namespace XktAddin
             Log.Write("webview started " + env.BrowserVersionString);
         }
 
+        // Only a failure that leaves the page dead is shown; the others (GPU, utility, a frame's renderer, ...) are restarted
+        // by WebView2 itself and only logged.
         void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
         {
             Log.Write("webview process failed " + e.ProcessFailedKind);
-            ShowError("Görüntüleyici çöktü: " + e.ProcessFailedKind);
+            var kind = e.ProcessFailedKind;
+            if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited
+                || kind == CoreWebView2ProcessFailedKind.RenderProcessExited
+                || kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                ShowError("Görüntüleyici çöktü: " + kind);
         }
 
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
