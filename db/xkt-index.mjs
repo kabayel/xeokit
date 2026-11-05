@@ -121,12 +121,20 @@ export function find(index, rows) {
       const value = cell == null ? "" : String(cell);
       if (!canon(value)) continue;
       const label = index.labels?.[attr] ?? spelled.get(attr) ?? header;
-      const ids = index.keys[attr]?.[canon(value)];
-      if (!ids?.length) { unmatched.push({ row, attr: label, value }); continue; }
-      for (const id of ids) {
-        if (!byFile.has(id)) byFile.set(id, []);
-        byFile.get(id).push({ row, attr: label, value });
+      // The value is looked up under every key attribute, not only the header's: a spool id sits on welds as
+      // ISOKEY-Unique and on their pipes under other names, and the viewer matches by value too.
+      let found = false;
+      for (const [where, byValue] of Object.entries(index.keys)) {
+        const ids = byValue[canon(value)];
+        if (!ids?.length) continue;
+        found = true;
+        const name = index.labels?.[where] ?? spelled.get(where) ?? where;
+        for (const id of ids) {
+          if (!byFile.has(id)) byFile.set(id, []);
+          byFile.get(id).push({ row, attr: name, value });
+        }
       }
+      if (!found) unmatched.push({ row, attr: label, value });
     }
   });
   return { files: [...byFile].map(([id, matches]) => ({ id, matches })), unmatched, ignored };

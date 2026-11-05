@@ -1260,7 +1260,8 @@ async function showRowsNow(rows, stale) {
     buildTree();
     if (stale()) return;
   }
-  // Per sheet row: an object stands for the row when it agrees with every key cell of the row it carries (addin-logic.mjs);
+  // Per sheet row: an object stands for the row when every key cell value of the row appears among its attribute values,
+  // under any attribute name (addin-logic.mjs: a weld's ISOKEY-Unique is its pipes' Component Attribute 5);
   // the row's key cells are its matches in every file plus its values found in no model (found.unmatched).
   const rowMatches = new Map();
   const addCell = (m) => { if (!rowMatches.has(m.row)) rowMatches.set(m.row, []); rowMatches.get(m.row).push(m); };

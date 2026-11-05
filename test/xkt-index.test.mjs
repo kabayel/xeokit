@@ -108,6 +108,16 @@ test("find matches rows by canon header and canon value, numbers included", () =
   assert.deepEqual(miss.files, []);
 });
 
+test("find looks a value up under every key attribute, not only the header's", () => {
+  const full = path.join(dir, "v1.xkt");
+  writeXkt(full, metaFor({ Spool: "L-U1", UID: "X9" }));
+  const index = buildIndex({ files: [{ id: "v1", full, mtime: 1 }], keyAttributes: ["UID", "Spool"] });
+  const hit = find(index, [{ UID: "L-U1" }]);
+  assert.equal(hit.files.length, 1);
+  assert.deepEqual(hit.files[0].matches, [{ row: 0, attr: "Spool", value: "L-U1" }]);
+  assert.deepEqual(hit.unmatched, []);
+});
+
 test("find reports unmatched values", () => {
   const full = path.join(dir, "u1.xkt");
   writeXkt(full, metaFor({ UID: "A1" }));

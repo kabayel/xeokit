@@ -118,12 +118,22 @@ test("hasKeyColumn tells a header without key columns apart", () => {
   assert.equal(hasKeyColumn([], KEYS), false);
 });
 
-test("objectMatchesRow: every carried key must agree; carrying none is no match", () => {
+test("objectMatchesRow: every cell value must appear among the object's values, under any attribute name", () => {
   const row = [{ attr: "Pipeline Reference", value: "P-1" }, { attr: "UID", value: "u1" }];
   assert.equal(objectMatchesRow({ "PIPELINE-REFERENCE": "p 1", Uid: "U1", Other: "x" }, row, canon), true);   // all agree
   assert.equal(objectMatchesRow({ "Pipeline Reference": "P-1", UID: "U2" }, row, canon), false);               // one disagrees
-  assert.equal(objectMatchesRow({ "Pipeline Reference": "P-1" }, row, canon), true);                           // missing key ignored
-  assert.equal(objectMatchesRow({ Name: "P-1" }, row, canon), false);                                          // carries none
+  assert.equal(objectMatchesRow({ "Pipeline Reference": "P-1" }, row, canon), false);                          // a cell value nowhere on the object
+  assert.equal(objectMatchesRow({ "Component Attribute 5": "L-U13479" }, [{ attr: "ISOKEY-Unique", value: "L-U13479" }], canon), true); // same id, other name
+  assert.equal(objectMatchesRow({ Name: "zz" }, row, canon), false);                                           // nothing agrees
+});
+
+test("matchObjectsToRows: a spool id selects the weld and the pipes carrying it under other names", () => {
+  const objects = [
+    ["w", { "ISOKEY-Unique": "L-U1", "Unique Spool": "L-U1" }],
+    ["p", { "Unique Spool": "U1", "Component Attribute 5": "L-U1" }],
+    ["q", { "Unique Spool": "U2", "Component Attribute 5": "L-U2" }],
+  ];
+  assert.deepEqual(matchObjectsToRows(objects, new Map([[0, [{ attr: "ISOKEY-Unique", value: "L-U1" }]]])).sort(), ["p", "w"]);
 });
 
 test("matchObjectsToRows: per-row matching, union over rows, any-match fallback for a row nothing matches", () => {

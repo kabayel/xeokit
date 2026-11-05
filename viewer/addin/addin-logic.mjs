@@ -138,49 +138,49 @@ export function makeSelectionGate() {
 const canonAttrs = (attrs, canonFn) =>
   attrs instanceof Map ? attrs : new Map(Object.entries(attrs || {}).map(([k, v]) => [canonFn(k), v]));
 
-// An object stands for a sheet row when every key cell of the row ({ attr, value }) whose attribute the object carries
-// has the object's value (canon comparison).  An object carrying none of the row's attributes does not match.
-export function objectMatchesRow(attrs, rowMatches, canonFn = canon) {
-  const byName = canonAttrs(attrs, canonFn);
-  let carried = 0;
-  for (const { attr, value } of rowMatches) {
-    const a = canonFn(attr);
-    if (!byName.has(a)) continue;
-    carried++;
-    if (canonFn(byName.get(a)) !== canonFn(value)) return false;
-  }
-  return carried > 0;
+// Value-based matching.  A weld carries a spool id as ISOKEY-Unique, the pipes and elbows of that spool carry the same
+// id under another name (Component Attribute 5): selecting the id in Excel must light up all of them.  So a component stands
+// for a sheet row when, for every key cell of the row, one of the component's attribute values (under any name) equals
+// the cell value; a row with no such component falls back to the components agreeing with any single cell.
+export function objectValues(attrs, canonFn = canon) {
+  const out = new Set();
+  const values = attrs instanceof Map ? attrs.values() : Object.values(attrs);
+  for (const v of values) { const c = canonFn(v); if (c) out.add(c); }
+  return out;
 }
-
-// objects: [[id, attrs]] (attrs as in objectMatchesRow); rowMatches: Map(row -> [{ attr, value }]).  Returns the ids that
-// match at least one row by objectMatchesRow; a row no object matches that way falls back to objects agreeing with any
-// one of its key cells.
+export function objectMatchesRow(attrs, rowMatches, canonFn = canon) {
+  const values = attrs instanceof Set ? attrs : objectValues(attrs, canonFn);
+  let cells = 0;
+  for (const { value } of rowMatches) {
+    const v = canonFn(value);
+    if (!v) continue;
+    cells++;
+    if (!values.has(v)) return false;
+  }
+  return cells > 0;
+}
 export function matchObjectsToRows(objects, rowMatches, canonFn = canon) {
-  const rows = new Map();                            // row -> [{ attr, value }] in canon form, without repeats
-  const byCell = new Map();                          // "attr\0value" -> Set(row)
+  const rows = new Map();                            // row -> [{ attr, value }] in canon form, without repeated values
+  const byValue = new Map();                         // value -> Set(row)
   for (const [row, list] of rowMatches) {
     const seen = new Set(), cells = [];
     for (const m of list) {
-      const attr = canonFn(m.attr), value = canonFn(m.value), k = attr + "\u0000" + value;
-      if (!attr || !value || seen.has(k)) continue;
-      seen.add(k);
-      cells.push({ attr, value });
-      if (!byCell.has(k)) byCell.set(k, new Set());
-      byCell.get(k).add(row);
+      const value = canonFn(m.value);
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      cells.push({ attr: canonFn(m.attr), value });
+      if (!byValue.has(value)) byValue.set(value, new Set());
+      byValue.get(value).add(row);
     }
     if (cells.length) rows.set(row, cells);
   }
-  const attrNames = new Set([...rows.values()].flat().map((c) => c.attr));
   const strict = new Set(), loose = new Map(), matchedRows = new Set();   // loose: row -> ids agreeing with one cell
   for (const [id, attrs] of objects) {
-    const byName = canonAttrs(attrs, canonFn);
+    const values = objectValues(attrs, canonFn);
     const candidates = new Set();
-    for (const a of attrNames) {
-      if (!byName.has(a)) continue;
-      for (const row of byCell.get(a + "\u0000" + canonFn(byName.get(a))) || []) candidates.add(row);
-    }
+    for (const v of values) for (const row of byValue.get(v) || []) candidates.add(row);
     for (const row of candidates) {
-      if (objectMatchesRow(byName, rows.get(row), canonFn)) { strict.add(id); matchedRows.add(row); }   // canon is idempotent
+      if (objectMatchesRow(values, rows.get(row), canonFn)) { strict.add(id); matchedRows.add(row); }
       else { if (!loose.has(row)) loose.set(row, []); loose.get(row).push(id); }
     }
   }
