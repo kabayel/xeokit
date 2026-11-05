@@ -7,6 +7,25 @@ import zlib from "node:zlib";
 export const canon = (s) => String(s ?? "").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Reads `{ propertySets, metaObjects }` from the first element of an .xkt file. */
+/** readXktMeta without blocking the event loop: a server keeps answering while thousands of files are opened. */
+export async function readXktMetaAsync(file) {
+  const fh = await fs.promises.open(file, "r");
+  try {
+    const head = Buffer.alloc(8);
+    if ((await fh.read(head, 0, 8, 0)).bytesRead < 8) throw new Error("Not an .xkt file: " + file);
+    const n = head.readUInt32LE(4);
+    if (n < 1) throw new Error("No elements in .xkt file: " + file);
+    const sizes = Buffer.alloc(4 * n);
+    if ((await fh.read(sizes, 0, sizes.length, 8)).bytesRead < sizes.length) throw new Error("Truncated .xkt file: " + file);
+    const size = sizes.readUInt32LE(0);
+    const body = Buffer.alloc(size);
+    if ((await fh.read(body, 0, size, 8 + 4 * n)).bytesRead < size) throw new Error("Truncated .xkt file: " + file);
+    const text = await new Promise((resolve, reject) => zlib.inflate(body, (e, out) => (e ? reject(e) : resolve(out))));
+    return JSON.parse(text.toString("utf8"));
+  } finally {
+    await fh.close();
+  }
+}
 export function readXktMeta(file) {
   const fd = fs.openSync(file, "r");
   try {
@@ -66,7 +85,9 @@ function startBuild({ files, keyAttributes, previous }) {
         for (const id of ids) carried.get(id)?.push([attr, value]);
     Object.assign(index.labels, reuse.labels);
   }
-  const addFile = (f) => {
+  const needsRead = (f) => !failed.has(f.id) && !carried.has(f.id);
+  // meta: undefined = read the file here (synchronously); null = the file could not be read; else its metadata
+  const addFile = (f, meta) => {
     let pairs;
     if (failed.has(f.id)) {
       index.files[f.id] = { mtime: f.mtime, failed: true };
@@ -75,8 +96,11 @@ function startBuild({ files, keyAttributes, previous }) {
     if (carried.has(f.id)) {
       pairs = carried.get(f.id);
     } else {
-      try { pairs = keyPairs(readXktMeta(f.full), wanted); }
-      catch { failed.add(f.id); index.files[f.id] = { mtime: f.mtime, failed: true }; return; }
+      try {
+        if (meta === undefined) meta = readXktMeta(f.full);
+        if (meta === null) throw new Error("unreadable");
+        pairs = keyPairs(meta, wanted);
+      } catch { failed.add(f.id); index.files[f.id] = { mtime: f.mtime, failed: true }; return; }
       for (const [attr, , label] of pairs) index.labels[attr] ??= label;
     }
     index.files[f.id] = { mtime: f.mtime };
@@ -85,28 +109,42 @@ function startBuild({ files, keyAttributes, previous }) {
       if (!ids.includes(f.id)) ids.push(f.id);
     }
   };
-  const finish = () => {
-    if (failed.size) console.warn(`attribute index: ${failed.size} unreadable .xkt file(s) skipped (read again when changed)`);
+  const finish = ({ quiet = false } = {}) => {
+    if (failed.size && !quiet) console.warn(`attribute index: ${failed.size} unreadable .xkt file(s) skipped (read again when changed)`);
     // stable layout: attributes in keyAttributes order, labels only for attributes that still have entries
     const keys = {}, labels = {};
     for (const attr of wanted) if (index.keys[attr]) { keys[attr] = index.keys[attr]; labels[attr] = index.labels[attr]; }
     return { ...index, keys, labels };
   };
-  return { addFile, finish };
+  return { addFile, needsRead, finish, snapshot: () => finish({ quiet: true }) };
 }
 export function buildIndex(options) {
   const b = startBuild(options);
   for (const f of options.files) b.addFile(f);
   return b.finish();
 }
-/** The same build, yielding to the event loop every `yieldEvery` files so a server keeps answering requests while
- *  thousands of .xkt files are opened for the first time (a shared host may need minutes for that). */
-export async function buildIndexAsync(options, { yieldEvery = 20 } = {}) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The same build for a running server: files are read asynchronously, the loop yields after every file, waits
+ *  while `pauseWhile()` is true (models are being downloaded), and hands a partial index to `checkpoint(partial, n)`
+ *  every `checkpointEvery` files so an interrupted build (process recycled) resumes from what was saved: the next
+ *  build carries the files already read over from `previous` and reads only the rest. */
+export async function buildIndexAsync(options, { pauseWhile = null, checkpoint = null, checkpointEvery = 250 } = {}) {
   const b = startBuild(options);
   let n = 0;
   for (const f of options.files) {
-    b.addFile(f);
-    if (++n % yieldEvery === 0) await new Promise((resolve) => setImmediate(resolve));
+    if (b.needsRead(f)) {
+      while (pauseWhile && pauseWhile()) await sleep(500);
+      let meta = null;
+      try { meta = await readXktMetaAsync(f.full); } catch { meta = null; }
+      b.addFile(f, meta);
+    } else {
+      b.addFile(f);
+    }
+    n++;
+    if (checkpoint && n % checkpointEvery === 0 && n < options.files.length) {
+      try { checkpoint(b.snapshot(), n); } catch { /* a failed checkpoint only costs resume time */ }
+    }
+    await new Promise((resolve) => setImmediate(resolve));
   }
   return b.finish();
 }

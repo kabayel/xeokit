@@ -554,13 +554,22 @@ const indexedCount = () => Object.values(attrIndex?.files || {}).filter((f) => !
  *  (yielding to requests; one at a time) and replaces the index when done: returns its promise, or null when nothing
  *  had to be built.  Requests keep using the previous index meanwhile; api/find answers 503 while there is none. */
 let indexBuild = null;
+let lastModelRequest = 0;            // a model download in the last seconds pauses the build (the disk is theirs)
 function refreshIndex({ full = false } = {}) {
   const files = [...index].map(([id, e]) => ({ id, full: e.full, mtime: e.mtime }));
   const keys = keyAttributes();
   if (!full && indexUpToDate(attrIndex, files, keys)) return null;
   if (indexBuild) return indexBuild;           // a later change is picked up by the next scan
   const t0 = Date.now();
-  indexBuild = buildIndexAsync({ files, keyAttributes: keys, previous: full ? undefined : attrIndex })
+  const total = files.length;
+  indexBuild = buildIndexAsync({ files, keyAttributes: keys, previous: full ? undefined : attrIndex }, {
+    pauseWhile: () => Date.now() - lastModelRequest < 2000,
+    checkpoint: (partial, n) => {                // saved and used at once; an interrupted build resumes from here
+      attrIndex = partial;
+      try { saveIndex(indexFile, partial); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
+      console.log(`attribute index: ${n} / ${total} files...`);
+    },
+  })
     .then((built) => {
       attrIndex = built;
       try { saveIndex(indexFile, attrIndex); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
@@ -939,6 +948,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
     const hit = /^\/api\/xkt\/(x[0-9a-f]+)$/.exec(route);
     if (hit) {
+      lastModelRequest = Date.now();
       if (!index.size) scan();
       const entry = index.get(hit[1]);
       if (!entry || !fs.existsSync(entry.full)) return sendJson(res, 404, { error: "unknown file (refresh the list)" });
