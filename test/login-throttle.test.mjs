@@ -85,3 +85,20 @@ test("attempts reserved up front (before any answer) count: a parallel burst is 
   th.clear("k"); // a successful login releases the user key
   assert.equal(th.check("k").blocked, false);
 });
+
+test("release takes back a reserved attempt: it does not count towards the limit", () => {
+  const c = clock(), th = createThrottle({ now: c.now });
+  th.fail("a"); th.release("a");
+  for (let i = 0; i < 4; i++) th.fail("a");
+  assert.equal(th.check("a").blocked, false);
+  assert.equal(th.size(), 1);
+  th.release("a"); th.release("a"); th.release("a"); th.release("a");
+  assert.equal(th.size(), 0);
+});
+
+test("release on an empty key is a no-op", () => {
+  const th = createThrottle();
+  th.release("nobody");
+  assert.equal(th.size(), 0);
+  assert.equal(th.check("nobody").blocked, false);
+});

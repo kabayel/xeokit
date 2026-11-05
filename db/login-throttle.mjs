@@ -36,6 +36,12 @@ export function createThrottle({ limit = 5, windowMs = 15 * 60 * 1000, now = Dat
       failures.set(key, times);
     },
     clear(key) { failures.delete(key); },
+    /** Takes back the most recent recorded attempt (a reservation that turned out fine); no-op for an unknown key. */
+    release(key) {
+      const times = recent(key);
+      times.pop();
+      if (times.length) failures.set(key, times); else failures.delete(key);
+    },
     size() { return failures.size; },
   };
 }

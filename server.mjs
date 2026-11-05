@@ -300,6 +300,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Login attempt limit: 5 wrong passwords per 15 minutes per user name and per client address, counted in this process
 // only (a restart forgets them); further tries answer 429 with Retry-After until the oldest failure leaves the window.
+// An attempt is recorded before the password is checked (so parallel requests cannot pass together) and taken back on success.
 const loginThrottle = createThrottle();
 async function login(req, res) {
   try {
@@ -312,13 +313,14 @@ async function login(req, res) {
       res.setHeader("Retry-After", wait);
       return sendJson(res, 429, { error: `Çok fazla deneme: ${Math.ceil(wait / 60)} dakika sonra yeniden deneyin.` });
     }
-    keys.forEach((k) => loginThrottle.fail(k)); // reserved before the first await, so a parallel burst cannot slip past the check; a success clears the user key
+    keys.forEach((k) => loginThrottle.fail(k)); // reserved before the first await, so a parallel burst cannot slip past the check
     const { rows } = await pool.query(
       "select id, username, display_name, email, is_admin, password_hash, is_active from users where lower(username) = lower($1)", [username]);
     const u = rows[0];
     const ok = u ? verifyPassword(given, u.password_hash) && u.is_active : (verifyPassword(given, DUMMY_HASH), false);
     if (!ok) { await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
     loginThrottle.clear(keys[0]);
+    loginThrottle.release(keys[1]);
     for (const [t, s] of sessions) if (s.expires < Date.now()) sessions.delete(t);
     const token = crypto.randomBytes(24).toString("base64url");
     const session = sessionRow(u, Date.now() + SESSION_MS);
