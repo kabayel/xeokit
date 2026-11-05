@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
+import { buildIndexAsync,readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
 
 let dir;
 before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
@@ -116,6 +116,15 @@ test("find looks a value up under every key attribute, not only the header's", (
   assert.equal(hit.files.length, 1);
   assert.deepEqual(hit.files[0].matches, [{ row: 0, attr: "Spool", value: "L-U1" }]);
   assert.deepEqual(hit.unmatched, []);
+});
+
+test("buildIndexAsync builds the same index as buildIndex", async () => {
+  const full = path.join(dir, "a1.xkt");
+  writeXkt(full, metaFor({ UID: "Q1" }));
+  const files = [{ id: "a1", full, mtime: 3 }];
+  const sync = buildIndex({ files, keyAttributes: ["UID"] });
+  const built = await buildIndexAsync({ files, keyAttributes: ["UID"] }, { yieldEvery: 1 });
+  assert.deepEqual({ ...built, builtAt: 0 }, { ...sync, builtAt: 0 });
 });
 
 test("find reports unmatched values", () => {

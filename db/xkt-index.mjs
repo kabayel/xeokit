@@ -48,7 +48,8 @@ const sameList = (a, b) => Array.isArray(a) && a.length === b.length && a.every(
  * `previous` is ignored when the key attributes differ. An unreadable file is recorded as `{ mtime, failed: true }`
  * with no keys, so it is read again only when its mtime changes; one warning line per build counts them.
  */
-export function buildIndex({ files, keyAttributes, previous }) {
+/** The build in steps, so a synchronous (buildIndex) and a yielding (buildIndexAsync) driver share one implementation. */
+function startBuild({ files, keyAttributes, previous }) {
   const wanted = new Set(keyAttributes.map(canon));
   const reuse = previous && sameList(previous.keyAttributes, keyAttributes) ? previous : null;
   const index = { builtAt: new Date().toISOString(), keyAttributes: [...keyAttributes], files: {}, keys: {}, labels: {} };
@@ -65,17 +66,17 @@ export function buildIndex({ files, keyAttributes, previous }) {
         for (const id of ids) carried.get(id)?.push([attr, value]);
     Object.assign(index.labels, reuse.labels);
   }
-  for (const f of files) {
+  const addFile = (f) => {
     let pairs;
     if (failed.has(f.id)) {
       index.files[f.id] = { mtime: f.mtime, failed: true };
-      continue;
+      return;
     }
     if (carried.has(f.id)) {
       pairs = carried.get(f.id);
     } else {
       try { pairs = keyPairs(readXktMeta(f.full), wanted); }
-      catch { failed.add(f.id); index.files[f.id] = { mtime: f.mtime, failed: true }; continue; }
+      catch { failed.add(f.id); index.files[f.id] = { mtime: f.mtime, failed: true }; return; }
       for (const [attr, , label] of pairs) index.labels[attr] ??= label;
     }
     index.files[f.id] = { mtime: f.mtime };
@@ -83,12 +84,31 @@ export function buildIndex({ files, keyAttributes, previous }) {
       const ids = ((index.keys[attr] ??= {})[value] ??= []);
       if (!ids.includes(f.id)) ids.push(f.id);
     }
+  };
+  const finish = () => {
+    if (failed.size) console.warn(`attribute index: ${failed.size} unreadable .xkt file(s) skipped (read again when changed)`);
+    // stable layout: attributes in keyAttributes order, labels only for attributes that still have entries
+    const keys = {}, labels = {};
+    for (const attr of wanted) if (index.keys[attr]) { keys[attr] = index.keys[attr]; labels[attr] = index.labels[attr]; }
+    return { ...index, keys, labels };
+  };
+  return { addFile, finish };
+}
+export function buildIndex(options) {
+  const b = startBuild(options);
+  for (const f of options.files) b.addFile(f);
+  return b.finish();
+}
+/** The same build, yielding to the event loop every `yieldEvery` files so a server keeps answering requests while
+ *  thousands of .xkt files are opened for the first time (a shared host may need minutes for that). */
+export async function buildIndexAsync(options, { yieldEvery = 20 } = {}) {
+  const b = startBuild(options);
+  let n = 0;
+  for (const f of options.files) {
+    b.addFile(f);
+    if (++n % yieldEvery === 0) await new Promise((resolve) => setImmediate(resolve));
   }
-  if (failed.size) console.warn(`attribute index: ${failed.size} unreadable .xkt file(s) skipped (read again when changed)`);
-  // stable layout: attributes in keyAttributes order, labels only for attributes that still have entries
-  const keys = {}, labels = {};
-  for (const attr of wanted) if (index.keys[attr]) { keys[attr] = index.keys[attr]; labels[attr] = index.labels[attr]; }
-  return { ...index, keys, labels };
+  return b.finish();
 }
 
 /**

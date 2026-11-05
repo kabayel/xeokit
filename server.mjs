@@ -27,7 +27,7 @@ import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
-import { buildIndex, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
+import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(here, ".env"));                // no .env: the environment alone
@@ -525,16 +525,26 @@ const MAX_FIND_ROWS = 500;
 const indexedCount = () => Object.values(attrIndex?.files || {}).filter((f) => !f.failed).length;
 
 /** Brings the index up to date with the scanned files.  Nothing is built or saved when the key list and the files
- *  (ids and mtimes) are those of the current index; `full` reads every file again. */
+ *  (ids and mtimes) are those of the current index; `full` reads every file again.  A build runs in the background
+ *  (yielding to requests; one at a time) and replaces the index when done: returns its promise, or null when nothing
+ *  had to be built.  Requests keep using the previous index meanwhile; api/find answers 503 while there is none. */
+let indexBuild = null;
 function refreshIndex({ full = false } = {}) {
-  const t0 = Date.now();
   const files = [...index].map(([id, e]) => ({ id, full: e.full, mtime: e.mtime }));
   const keys = keyAttributes();
-  if (!full && indexUpToDate(attrIndex, files, keys)) { lastIndexMs = Date.now() - t0; return lastIndexMs; }
-  attrIndex = buildIndex({ files, keyAttributes: keys, previous: full ? undefined : attrIndex });
-  try { saveIndex(indexFile, attrIndex); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
-  lastIndexMs = Date.now() - t0;
-  return lastIndexMs;
+  if (!full && indexUpToDate(attrIndex, files, keys)) return null;
+  if (indexBuild) return indexBuild;           // a later change is picked up by the next scan
+  const t0 = Date.now();
+  indexBuild = buildIndexAsync({ files, keyAttributes: keys, previous: full ? undefined : attrIndex })
+    .then((built) => {
+      attrIndex = built;
+      try { saveIndex(indexFile, attrIndex); } catch (e) { console.error("cannot save the attribute index:", e.message || e); }
+      lastIndexMs = Date.now() - t0;
+      console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`);
+    })
+    .catch((e) => console.error("attribute index failed:", e.message || e))
+    .finally(() => { indexBuild = null; });
+  return indexBuild;
 }
 
 // ------------------------------------------------------------------------- attribute updates from Excel
@@ -688,7 +698,7 @@ function scan({ full = false, index: withIndex = true } = {}) {
 // is built right after, so a hosting panel waiting for the port (Passenger) does not time out on a large model folder.
 let lastTree = scan({ index: false });
 function buildIndexAfterStart() {
-  try { refreshIndex(); console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`); }
+  try { if (!refreshIndex()) console.log(`attribute index: ${indexedCount()} files (saved index is current)`); }
   catch (e) { console.error("attribute index failed:", e.message || e); }
 }
 
@@ -712,11 +722,11 @@ async function findFiles(req, res) {
 }
 
 // POST /api/index/rebuild: reads every model again (no reuse of the saved index)
-function rebuildIndex(res) {
+async function rebuildIndex(res) {
   try {
-    lastTree = scan({ full: true });     // one full pass; the tree stays current too
-    const ms = lastIndexMs;
-    sendJson(res, 200, { files: indexedCount(), builtAt: attrIndex.builtAt, ms });
+    lastTree = scan({ index: false });   // the tree stays current too
+    await (refreshIndex({ full: true }) || Promise.resolve());   // a build already running is awaited instead
+    sendJson(res, 200, { files: indexedCount(), builtAt: attrIndex?.builtAt ?? null, ms: lastIndexMs });
   } catch (e) {
     sendJson(res, 500, { error: String(e.message || e) });
   }
