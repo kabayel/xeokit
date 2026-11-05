@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { buildIndexAsync,readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
+import { buildIndexAsync, readXktMetaAsync, readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex } from "../db/xkt-index.mjs";
 
 let dir;
 before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
@@ -125,6 +125,29 @@ test("buildIndexAsync builds the same index as buildIndex", async () => {
   const sync = buildIndex({ files, keyAttributes: ["UID"] });
   const built = await buildIndexAsync({ files, keyAttributes: ["UID"] }, { yieldEvery: 1 });
   assert.deepEqual({ ...built, builtAt: 0 }, { ...sync, builtAt: 0 });
+});
+
+test("buildIndexAsync reads asynchronously, pauses on demand and checkpoints partial progress", async () => {
+  const files = [1, 2, 3].map((i) => {
+    const full = path.join(dir, `b${i}.xkt`);
+    writeXkt(full, metaFor({ UID: "B" + i }));
+    return { id: "b" + i, full, mtime: i };
+  });
+  assert.deepEqual(await readXktMetaAsync(files[0].full), readXktMeta(files[0].full));
+  const checkpoints = [];
+  let pauses = 0;
+  const built = await buildIndexAsync({ files, keyAttributes: ["UID"] }, {
+    checkpointEvery: 2, checkpoint: (partial, n) => checkpoints.push([n, Object.keys(partial.files).length]),
+    pauseWhile: () => pauses++ < 1,
+  });
+  assert.deepEqual(checkpoints, [[2, 2]]);
+  assert.ok(pauses >= 2, "pauseWhile is polled until it clears");
+  assert.deepEqual(Object.keys(built.files).sort(), ["b1", "b2", "b3"]);
+  // resuming from a checkpoint reads only the rest
+  const partial = buildIndex({ files: files.slice(0, 2), keyAttributes: ["UID"] });
+  fs.rmSync(files[0].full); fs.rmSync(files[1].full);          // unreadable now, but carried over from the checkpoint
+  const resumed = await buildIndexAsync({ files, keyAttributes: ["UID"], previous: partial });
+  assert.deepEqual(Object.keys(resumed.keys.UID).sort(), ["B1", "B2", "B3"]);
 });
 
 test("find reports unmatched values", () => {
