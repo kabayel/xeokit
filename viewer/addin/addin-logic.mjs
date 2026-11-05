@@ -113,6 +113,15 @@ export function selectionWindow(sel, used, headerRow, limit) {
   return { rowIndex: start, rowCount: count, capped: end - start > limit };
 }
 
+// Which columns of the used range to read for a selection: the selected columns that lie inside the used range, so only
+// the headers the user actually selected count as keys (a whole-row selection keeps every column).  null when none.
+export function columnWindow(sel, used) {
+  const start = Math.max(sel.columnIndex, used.columnIndex);
+  const end = Math.min(sel.columnIndex + sel.columnCount, used.columnIndex + used.columnCount);   // exclusive
+  if (end <= start) return null;
+  return { columnIndex: start, columnCount: end - start };
+}
+
 // Counter-based gate: while the add-in itself changes the Excel selection, the selection-changed handler must stay quiet.
 export function makeSelectionGate() {
   let depth = 0;

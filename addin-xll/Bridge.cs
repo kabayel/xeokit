@@ -213,5 +213,16 @@ namespace XktAddin
             long left = end - start;
             return new Window { Row = (int)start, Count = (int)Math.Min(left, limit), Capped = left > limit };
         }
+
+        // Which columns of the used range to read for a selection: the selected columns inside the used range, so only the
+        // headers the user actually selected count as keys (a whole-row selection keeps every column).  1-based Excel
+        // columns in Window.Row / Window.Count; null when none.
+        public static Window? ColumnWindow(int selCol, int selCols, int usedCol, int usedCols)
+        {
+            long start = Math.Max(selCol, usedCol);
+            long end = Math.Min((long)selCol + selCols, (long)usedCol + usedCols);   // exclusive
+            if (end <= start) return null;
+            return new Window { Row = (int)start, Count = (int)(end - start), Capped = false };
+        }
     }
 }

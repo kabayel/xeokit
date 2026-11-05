@@ -86,6 +86,12 @@ namespace XktAddin.Tests
             Check("HasKeyColumn: no key column is false", !Bridge.HasKeyColumn(R("foo", "bar"), Keys));
             Check("HasKeyColumn: empty header is false", !Bridge.HasKeyColumn(new object[0], Keys));
 
+            // ColumnWindow (1-based Excel columns): used range C..G
+            Check("ColumnWindow: one cell in D", Bridge.ColumnWindow(4, 1, 3, 5).Value.Row == 4 && Bridge.ColumnWindow(4, 1, 3, 5).Value.Count == 1);
+            Check("ColumnWindow: whole row keeps C..G", Bridge.ColumnWindow(1, 16384, 3, 5).Value.Row == 3 && Bridge.ColumnWindow(1, 16384, 3, 5).Value.Count == 5);
+            Check("ColumnWindow: runs past the end", Bridge.ColumnWindow(6, 10, 3, 5).Value.Row == 6 && Bridge.ColumnWindow(6, 10, 3, 5).Value.Count == 2);
+            Check("ColumnWindow: outside gives null", Bridge.ColumnWindow(10, 2, 3, 5) == null);
+
             // SelectionWindow (1-based Excel rows)
             Check("SelectionWindow: only the header gives null", Bridge.SelectionWindow(1, 1, 1, 10, 1, 500) == null);
             var w = Bridge.SelectionWindow(3, 5, 1, 10, 1, 500);

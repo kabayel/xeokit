@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { rowsFromRange, findRowIndexes, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow,
+import { rowsFromRange, findRowIndexes, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow, columnWindow,
          makeSelectionGate, objectMatchesRow, matchObjectsToRows, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
 
 const KEYS = ["Pipeline Reference", "UID", "Name"];
@@ -52,6 +52,14 @@ test("readServerSetting reads the B value of the Sunucu row, or null", () => {
   assert.equal(readServerSetting([["Sayfa", "S1"]]), null);
   assert.equal(readServerSetting([["Sunucu", ""]]), null);
   assert.equal(readServerSetting([]), null);
+});
+
+test("columnWindow: clips the selected columns to the used range", () => {
+  const used = { columnIndex: 2, columnCount: 5 };                       // C..G
+  assert.deepEqual(columnWindow({ columnIndex: 3, columnCount: 1 }, used), { columnIndex: 3, columnCount: 1 });   // one cell in D
+  assert.deepEqual(columnWindow({ columnIndex: 0, columnCount: 16384 }, used), { columnIndex: 2, columnCount: 5 }); // whole row
+  assert.deepEqual(columnWindow({ columnIndex: 5, columnCount: 10 }, used), { columnIndex: 5, columnCount: 2 });   // runs past the end
+  assert.equal(columnWindow({ columnIndex: 9, columnCount: 2 }, used), null);                                       // outside
 });
 
 test("selectionWindow: clips to the used range, skips the header, caps the count", () => {

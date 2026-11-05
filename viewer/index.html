@@ -1274,6 +1274,7 @@ async function showRowsNow(rows, stale) {
   }
   const hits = matchObjectsToRows(objects, rowMatches, canon);
   if (!hits.length) { setSelection([], { fromAddin: true }); status(tx("Eşleşen bileşen yok.")); return; }
+  xrayOthers = true;                              // the rest of the model goes transparent, the selection stands out
   setSelection(hits, { fromAddin: true });
   fitSelection();
   status(tx("{n} bileşen seçildi.", { n: picked3d.size }));

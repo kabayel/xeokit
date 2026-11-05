@@ -1,6 +1,6 @@
 // Office glue of the task pane: reads the "Ayarlar" sheet, loads the viewer in the iframe, forwards the selected
 // sheet rows to it.  The decisions live in addin-logic.mjs.
-import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findSettingRow, selectionWindow, findRowIndexes,
+import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findSettingRow, selectionWindow, columnWindow, findRowIndexes,
          makeSelectionGate } from "./addin-logic.mjs";
 
 const SETTINGS_SHEET = "Ayarlar";
@@ -108,14 +108,16 @@ async function onSelection() {
       if (named && sheet.name !== active.name) return { ignored: true };  // a "Sayfa" is set: other sheets are not data
       const sel = ctx.workbook.getSelectedRange();
       const used = active.getUsedRangeOrNullObject();
-      sel.load("rowIndex,rowCount");
+      sel.load("rowIndex,rowCount,columnIndex,columnCount");
       used.load("rowIndex,columnIndex,rowCount,columnCount");
       await ctx.sync();
       if (used.isNullObject) return null;
       const win = selectionWindow(sel, used, used.rowIndex, ROW_LIMIT);
       if (!win) return null;
-      const head = active.getRangeByIndexes(used.rowIndex, used.columnIndex, 1, used.columnCount);
-      const body = active.getRangeByIndexes(win.rowIndex, used.columnIndex, win.rowCount, used.columnCount);
+      const cols = columnWindow(sel, used);        // only the selected columns are keys (a whole row keeps them all)
+      if (!cols) return null;
+      const head = active.getRangeByIndexes(used.rowIndex, cols.columnIndex, 1, cols.columnCount);
+      const body = active.getRangeByIndexes(win.rowIndex, cols.columnIndex, win.rowCount, cols.columnCount);
       head.load("values");
       body.load("values");
       await ctx.sync();

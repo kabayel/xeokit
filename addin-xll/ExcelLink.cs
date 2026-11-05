@@ -117,6 +117,15 @@ namespace XktAddin
                 Log.Write("show skipped: empty");
                 return false;
             }
+            var colWindow = Bridge.ColumnWindow(target.Column, target.Columns.Count, usedColumn, columns);
+            if (colWindow == null)
+            {
+                pane.ShowStatus("");
+                Log.Write("show skipped: empty");
+                return false;
+            }
+            usedColumn = colWindow.Value.Row;           // only the selected columns are keys (a whole row keeps them all)
+            columns = colWindow.Value.Count;
             var keys = KeyAttributes.Current;
             var header = Values(Block(sh, usedRow, usedColumn, 1, columns))[0];
             if (!Bridge.HasKeyColumn(header, keys))
