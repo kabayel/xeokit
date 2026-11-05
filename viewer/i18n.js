@@ -160,6 +160,7 @@
     ["Yükle", "Load", "Загрузить"],
     ["Vazgeç", "Cancel", "Отмена"],
     ["Yükleme iptal edildi.", "Loading cancelled.", "Загрузка отменена."],
+    ["Onay bekleniyor: {n} dosya (~{mb} MB)", "Waiting for confirmation: {n} files (~{mb} MB)", "Ожидается подтверждение: файлов {n} (~{mb} МБ)"],
     ["{n} dosya listelendi: dosya seçin ve 'Seçilenleri yükle'ye basın.", "{n} files listed: choose files and press 'Load selected'.", "Файлов в списке: {n}. Выберите файлы и нажмите «Загрузить выбранные»."],
     ["Klasörde .xkt dosyası yok.", "No .xkt file in the folder.", "В папке нет файлов .xkt."],
     ["Model listesi alınamadı: sayfa XKT sunucusundan (start.bat / start.sh) açılmalı ya da ", "The model list could not be read: open the page from the XKT server (start.bat / start.sh) or ", "Не удалось получить список моделей: откройте страницу с сервера XKT (start.bat / start.sh) или "],

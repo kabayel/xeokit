@@ -56,9 +56,10 @@
   .sub { margin: 8px 0 3px; font-weight: 600; color: var(--accent); }
   .hint { color: var(--muted); }
   #status { margin-bottom: 2px; }
-  #confirmBar { position: relative; z-index: 20; margin-bottom: 2px; }
+  #confirmBar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 58px; z-index: 30; box-sizing: border-box; max-width: calc(100% - 16px);
+                display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; background: rgba(24,26,38,.96); color: #fff;
+                padding: 6px 10px; border-radius: 4px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
   #confirmBar[hidden] { display: none; }
-  #confirmBar button { margin-left: 4px; }
   #mode { position: absolute; left: 50%; transform: translateX(-50%); bottom: 58px; z-index: 10; background: rgba(24,26,38,.9); color: #fff;
           padding: 4px 10px; border-radius: 4px; font-size: 12px; }
   #mode[hidden] { display: none; }
@@ -189,7 +190,6 @@
   <h1>K-Tech Model View <button class="x" id="closeLeft" title="Gizle">×</button><button class="x" id="account" title="Hesabım: ad, e-posta ve parola" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button></h1>
   <div class="body">
     <div id="status" class="hint">Yükleniyor...</div>
-    <div id="confirmBar" class="hint" hidden><span id="confirmText"></span><button id="confirmYes">Yükle</button><button id="confirmNo">Vazgeç</button></div>
     <div id="files" hidden>
       <div class="sub">Dosyalar <span class="hint">(klasör ve alt klasörler)</span></div>
       <div id="tree"></div>
@@ -217,6 +217,7 @@
   <div class="body"><input type="text" id="propsFilter" placeholder="Süz..." autocomplete="off"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
 </div>
 <div id="mode" hidden></div>
+<div id="confirmBar" hidden><span id="confirmText"></span><button id="confirmYes">Yükle</button><button id="confirmNo">Vazgeç</button></div>
 <div id="bar" class="box">
   <button id="btnLeft" class="on" data-icon="panelLeft" title="Sol panel: dosyalar, model ağacı, arama"></button>
   <button id="btnRight" class="on" data-icon="panelRight" title="Öznitelikler paneli"></button>
@@ -1340,6 +1341,7 @@ function askLoad(n, bytes) {
   if (confirmPending) confirmPending(false);    // a newer question replaces the open one
   $("confirmText").textContent = tx("{n} dosya yüklenecek (~{mb} MB)", { n, mb: Math.round(bytes / 1048576) });
   $("confirmBar").hidden = false;
+  status(tx("Onay bekleniyor: {n} dosya (~{mb} MB)", { n, mb: Math.round(bytes / 1048576) }));
   return new Promise((resolve) => {
     const done = (ok) => { if (confirmPending !== done) return; confirmPending = null; $("confirmBar").hidden = true; resolve(ok); };
     confirmPending = done;
