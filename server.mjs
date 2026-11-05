@@ -271,7 +271,7 @@ async function sessionOf(req) {
       const { rows } = await pool.query("select 1 from sessions where token = $1 and expires_at > now()", [token]);
       if (!rows.length) { sessions.delete(token); return null; }
       s.checked = Date.now();
-    } catch (e) { console.error("session store:", e.message || e); }   // database unreachable: keep the cached session
+    } catch (e) { s.checked = Date.now(); console.error("session store:", e.message || e); }   // database unreachable: keep the cached session, retry in a minute
   }
   if (!s && pool) {                              // not cached (another process, or a restart): the table knows it
     try {
@@ -445,7 +445,7 @@ async function listSessions(req, res) {
   const { rows } = await pool.query(
     `select s.token, s.user_id, s.created_at, s.expires_at, u.username, u.display_name
        from sessions s join users u on u.id = s.user_id where s.expires_at > now()
-      order by lower(u.username), s.created_at desc`);
+      order by s.created_at desc`);
   const mine = cookiesOf(req).xkt_session;
   sendJson(res, 200, rows.map((r) => ({ userId: Number(r.user_id), username: r.username, displayName: r.display_name,
     createdAt: r.created_at, expiresAt: r.expires_at, current: r.token === mine })));
