@@ -312,11 +312,12 @@ async function login(req, res) {
       res.setHeader("Retry-After", wait);
       return sendJson(res, 429, { error: `Çok fazla deneme: ${Math.ceil(wait / 60)} dakika sonra yeniden deneyin.` });
     }
+    keys.forEach((k) => loginThrottle.fail(k)); // reserved before the first await, so a parallel burst cannot slip past the check; a success clears the user key
     const { rows } = await pool.query(
       "select id, username, display_name, email, is_admin, password_hash, is_active from users where lower(username) = lower($1)", [username]);
     const u = rows[0];
     const ok = u ? verifyPassword(given, u.password_hash) && u.is_active : (verifyPassword(given, DUMMY_HASH), false);
-    if (!ok) { keys.forEach((k) => loginThrottle.fail(k)); await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
+    if (!ok) { await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
     loginThrottle.clear(keys[0]);
     for (const [t, s] of sessions) if (s.expires < Date.now()) sessions.delete(t);
     const token = crypto.randomBytes(24).toString("base64url");

@@ -72,3 +72,16 @@ test("clientAddress: first x-forwarded-for entry, else the socket address", () =
   assert.equal(clientAddress({ headers: {}, socket: { remoteAddress: "9.9.9.9" } }), "9.9.9.9");
   assert.equal(clientAddress({ headers: {} }), "");
 });
+
+test("attempts reserved up front (before any answer) count: a parallel burst is stopped at the limit", () => {
+  const c = clock(), th = createThrottle({ now: c.now });
+  let letThrough = 0;
+  for (let i = 0; i < 20; i++) {
+    if (th.check("k").blocked) continue;
+    th.fail("k"); // reserved synchronously, as login does before its first await
+    letThrough++;
+  }
+  assert.equal(letThrough, 5);
+  th.clear("k"); // a successful login releases the user key
+  assert.equal(th.check("k").blocked, false);
+});
