@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
+import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
 import { buildIndex, indexUpToDate, findResponse, loadIndex, saveIndex } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -716,7 +717,8 @@ function rebuildIndex(res) {
 }
 
 // GET /api/template.xlsx?mode=catalog|central|sideload: an empty workbook for the Excel add-in, a "Veri" sheet headed by the key
-// attributes and the Ayarlar sheet with this server's address; "catalog" also opens the task pane from addin.store.
+// attributes and the Ayarlar sheet with this server's address as the caller reached it (its real scheme: the XLL add-in also
+// works over plain http); "catalog" also opens the task pane from addin.store.
 async function sendTemplate(req, res, mode) {
   const files = { catalog: "model-sablon-katalog.xlsx", central: "model-sablon-merkezi.xlsx", sideload: "model-sablon.xlsx" };
   if (!xlsxWrite || (mode !== "sideload" && !ADDIN_ID)) return sendJson(res, 503, { error: "şablon modülü yok" });
@@ -725,7 +727,7 @@ async function sendTemplate(req, res, mode) {
   const store = String(readSaved().addin?.store ?? "").trim();
   if (mode === "catalog" && !store) return sendJson(res, 400, { error: "katalog yolu ayarlı değil" });
   const blob = await xlsxBlob({
-    sheets: [{ name: "Veri", rows: [keyAttributes()] }, settingsSheet(addinOrigin(req))],
+    sheets: [{ name: "Veri", rows: [keyAttributes()] }, settingsSheet(requestOrigin(req.headers, Boolean(req.socket?.encrypted)))],
     ...(mode === "catalog" ? addinParts({ store, manifestId: ADDIN_ID })
       : mode === "central" ? addinParts({ store: "EXCatalog", storeType: "EXCatalog", manifestId: ADDIN_ID }) : {}),
   });
@@ -782,7 +784,7 @@ const redirect = (res, to) => { res.writeHead(302, { Location: to, "Cache-Contro
 
 // ---- Excel add-in files (viewer/addin) ------------------------------------------------------------------------------
 // A fixed allow-list, so no path from the request ever reaches the file system.  The manifest is the only file that is
-// filled in: {{ORIGIN}} becomes the address the caller used (https, or http only for this machine).
+// filled in: {{ORIGIN}} becomes the host the caller used, always https except for this machine (db/addin-origin.mjs).
 const ADDIN_FILES = {
   "taskpane.html": "text/html; charset=utf-8", "taskpane.js": "application/javascript; charset=utf-8",
   "addin-logic.mjs": "application/javascript; charset=utf-8",
@@ -793,16 +795,10 @@ const ADDIN_DOWNLOADS = {
   "xkt-excel-eklentisi.zip": { file: path.join("dist", "xkt-excel-eklentisi.zip"), type: "application/zip" },
 };
 const xmlEscape = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-function addinOrigin(req) {
-  let host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost").split(",")[0].trim();
-  if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)) host = "localhost";   // goes into XML on a route without a session
-  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
-  return (local ? "http" : "https") + "://" + host;
-}
 function serveAddin(req, res, route) {
   const name = route.slice("/addin/".length);
   if (name === "manifest.xml") {
-    const xml = fs.readFileSync(path.join(pageDir, "addin", "manifest.xml"), "utf8").replaceAll("{{ORIGIN}}", xmlEscape(addinOrigin(req)));
+    const xml = fs.readFileSync(path.join(pageDir, "addin", "manifest.xml"), "utf8").replaceAll("{{ORIGIN}}", xmlEscape(addinOrigin(req.headers)));
     res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Content-Length": Buffer.byteLength(xml),
                          "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     res.end(req.method === "HEAD" ? undefined : xml);

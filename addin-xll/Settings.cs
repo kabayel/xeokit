@@ -60,15 +60,8 @@ namespace XktAddin
             return null;
         }
 
-        // https:// to any host, or plain http:// only to this machine (localhost / 127.0.0.1).
-        public static bool IsValidServerUrl(string url)
-        {
-            Uri uri;
-            if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) return false;
-            if (string.IsNullOrEmpty(uri.Host)) return false;
-            if (uri.Scheme == Uri.UriSchemeHttps) return true;
-            return uri.Scheme == Uri.UriSchemeHttp && (uri.Host == "localhost" || uri.Host == "127.0.0.1");
-        }
+        // Any absolute http:// or https:// address with a host (an intranet http server works; https is recommended).
+        public static bool IsValidServerUrl(string url) => Bridge.IsValidServerUrl(url);
 
         static string Read(string name)
         {

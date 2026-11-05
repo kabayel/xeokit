@@ -61,7 +61,7 @@ namespace XktAddin
             }
             if (!Settings.IsValidServerUrl(text))
             {
-                errorLabel.Text = "Adres https:// ile (veya http://localhost) başlamalı.";
+                errorLabel.Text = "Adres http:// veya https:// ile başlamalı.";
                 return;
             }
             Url = text;

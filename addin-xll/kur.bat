@@ -3,9 +3,11 @@ rem Installs the XKT Excel add-in (XLL) for the current user:  kur.bat [server-a
 rem Copies this folder to %LOCALAPPDATA%\XktExcelAddin, names the XLLs XktAddin.xll / XktAddin64.xll, adds the one that
 rem matches Office's bitness to Excel's add-in list (the first missing name in the run OPEN, OPEN1, OPEN2 ...) and, when an address is
 rem given, stores it as the add-in's server address.  It changes no security setting: a Mark-of-the-Web or the signature
-rem notice is reported with the manual steps (OKUBENI.txt), never removed or bypassed.
+rem notice is reported with the manual steps (OKUBENI.txt), never removed or bypassed.  It refuses to run while Excel is
+rem open, because Excel rewrites its add-in list when it closes and would drop the new entry.
 rem For tests: XKT_OPTIONS_KEY (Excel's Options key), XKT_INSTALL_DIR, XKT_PLATFORM (x86/x64), XKT_DRYRUN=1 (every
-rem write is printed as "DRYRUN: <command>" instead; reads still run).
+rem write is printed as "DRYRUN: <command>" instead; reads still run; an open Excel is reported but not refused),
+rem XKT_EXCEL_RUNNING=1 / 0 (Excel counts as open / closed instead of asking tasklist).
 setlocal
 for /f "tokens=2 delims=:" %%C in ('chcp') do set "OLDCP=%%C"
 chcp 65001 >nul
@@ -22,6 +24,16 @@ if "%XKT_DRYRUN%"=="1" (set "DO=echo DRYRUN:" & set "QUIET=")
 echo XKT Excel eklentisi kuruluyor...
 for %%F in ("XktAddin-AddIn-packed.xll" "XktAddin-AddIn64-packed.xll" "x86\WebView2Loader.dll" "x64\WebView2Loader.dll") do (
   if not exist "%SRC%%%~F" goto :fail_src
+)
+
+rem ---- Excel must be closed: it rewrites the OPEN, OPEN1 ... run on exit, so an entry written now would be lost
+set "EXCELOPEN=%XKT_EXCEL_RUNNING%"
+if not defined EXCELOPEN (
+  tasklist /fi "imagename eq EXCEL.EXE" /nh 2>nul | findstr /i "EXCEL.EXE" >nul && set "EXCELOPEN=1"
+)
+if "%EXCELOPEN%"=="1" (
+  echo HATA: Excel açık. Excel'i kapatıp kur.bat'ı yeniden çalıştırın.
+  if not "%XKT_DRYRUN%"=="1" (set "RC=1" & goto :done)
 )
 
 rem ---- Office bitness: XKT_PLATFORM, else Click-to-Run's Platform, else a 64-bit EXCEL.EXE under Program Files
@@ -66,11 +78,18 @@ rem ---- Server address (optional)
 :url
 set "URLMSG=değiştirilmedi"
 if not defined URL goto :checks
-set "URLOK="
-if /i "%URL:~0,7%"=="http://" set "URLOK=1"
-if /i "%URL:~0,8%"=="https://" set "URLOK=1"
+rem http:// or https:// and then a host: not empty, not starting with / : ? # (the add-in checks the address again)
+set "URLOK=" & set "REST=" & set "FIRST="
+if /i "%URL:~0,7%"=="http://" set "REST=%URL:~7%"
+if /i "%URL:~0,8%"=="https://" set "REST=%URL:~8%"
+if defined REST set "FIRST=%REST:~0,1%"
+if defined REST set "URLOK=1"
+if "%FIRST%"=="/" set "URLOK="
+if "%FIRST%"==":" set "URLOK="
+if "%FIRST%"=="?" set "URLOK="
+if "%FIRST%"=="#" set "URLOK="
 if not defined URLOK (
-  echo UYARI: Sunucu adresi http:// veya https:// ile başlamalı; saklanmadı.
+  echo UYARI: Sunucu adresi http:// veya https:// ile başlamalı ve bir sunucu adı içermeli; saklanmadı.
   set "URLMSG=geçersiz, saklanmadı"
   goto :checks
 )
@@ -79,8 +98,6 @@ set "URLMSG=saklandı"
 
 rem ---- Checks that only produce messages
 :checks
-set "EXCELOPEN="
-tasklist /fi "imagename eq EXCEL.EXE" /nh 2>nul | findstr /i "EXCEL.EXE" >nul && set "EXCELOPEN=1"
 set "WV2="
 for %%K in ("HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "HKCU\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") do (
   reg query %%K /v pv >nul 2>&1 && set "WV2=1"
@@ -96,7 +113,6 @@ echo Eklenti (%PLATFORM%): "%XLL%"
 echo Excel eklenti listesi: %REGMSG%
 if defined URL echo Sunucu adresi: %URLMSG%
 if not defined URL echo Sunucu adresi: %URLMSG% ^(Excel'de Model sekmesi ^> Sunucu adresi ile girilebilir^)
-if defined EXCELOPEN echo UYARI: Excel açık. Eklentinin yüklenmesi için Excel'i kapatıp yeniden açın.
 if not defined WV2 echo UYARI: Microsoft Edge WebView2 Runtime bulunamadı. Buradan kurun: https://go.microsoft.com/fwlink/p/?LinkId=2124703
 if not defined MOTW goto :notice
 echo.

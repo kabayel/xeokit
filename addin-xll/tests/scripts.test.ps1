@@ -46,8 +46,10 @@ function Snapshot() {
   ($p.PSObject.Properties | Where-Object { $_.Name -like "OPEN*" } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ";"
 }
 
-# Runs a script from the work folder with the test environment and returns its combined output.
-function Run([string]$script, [string]$arguments = "", [string]$platform = "x86") {
+# Runs a script from the work folder with the test environment and returns its combined output; the exit code is left in
+# $script:exitCode.  $envOverride sets more variables (a $null value removes one, e.g. XKT_DRYRUN).  Excel counts as closed
+# (XKT_EXCEL_RUNNING=0) unless the override says otherwise, so an Excel open on this machine does not change the results.
+function Run([string]$script, [string]$arguments = "", [string]$platform = "x86", [hashtable]$envOverride = @{}) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = "cmd.exe"
   $psi.Arguments = "/d /c `"`"$(Join-Path $work $script)`" $arguments`""
@@ -61,11 +63,16 @@ function Run([string]$script, [string]$arguments = "", [string]$platform = "x86"
   $psi.EnvironmentVariables["XKT_OPTIONS_KEY"] = $testKeyReg
   $psi.EnvironmentVariables["XKT_INSTALL_DIR"] = $installDir
   $psi.EnvironmentVariables["XKT_PLATFORM"] = $platform
+  $psi.EnvironmentVariables["XKT_EXCEL_RUNNING"] = "0"
+  foreach ($k in $envOverride.Keys) {
+    if ($null -eq $envOverride[$k]) { $psi.EnvironmentVariables.Remove($k) } else { $psi.EnvironmentVariables[$k] = $envOverride[$k] }
+  }
   $p = [Diagnostics.Process]::Start($psi)
   $p.StandardInput.Close()
   $err = $p.StandardError.ReadToEndAsync()
   $out = $p.StandardOutput.ReadToEnd()
   $p.WaitForExit()
+  $script:exitCode = $p.ExitCode
   return ($out + $err.Result)
 }
 
@@ -113,6 +120,22 @@ try {
   $o = Run "kur.bat" "http://sunucu.example:3002"
   Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\ExcelAddin" /v ServerUrl /t REG_SZ /d "http://sunucu\.example:3002" /f') "stores ServerUrl" $o
   Check ((Get-ItemProperty "HKCU:\Software\Xkt\ExcelAddin" -ErrorAction SilentlyContinue).ServerUrl -eq $serverBefore) "the real ServerUrl is unchanged" $o
+  $o = Run "kur.bat" "https://sunucu:8443/"
+  Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\ExcelAddin" /v ServerUrl /t REG_SZ /d "https://sunucu:8443/" /f') "stores https://sunucu:8443/" $o
+  foreach ($bad in "http://", "http:///path", "ftp://x", "sunucu", "https://:8443") {
+    $o = Run "kur.bat" $bad
+    Check (($o -notmatch 'ServerUrl') -and ($o -match "saklanmad")) "does not store $bad" $o
+  }
+
+  Write-Host "kur.bat: Excel open -> refuses before copying or registering anything"
+  Reset-Options @{}
+  $o = Run "kur.bat" "" "x86" @{ XKT_DRYRUN = $null; XKT_EXCEL_RUNNING = "1" }
+  Check (($o -match ("HATA: Excel a" + [char]0x00E7 + "ık\. Excel'i kapat")) -and $script:exitCode -eq 1) "says HATA: Excel açık and exits with 1" $o
+  Check ($o -notmatch 'DRYRUN') "it was a real run (no dry-run output)" $o
+  Check ((Snapshot) -eq "") "the add-in list is unchanged" $o
+  Check (-not (Test-Path $installDir)) "nothing was copied" $o
+  $o = Run "kur.bat" "" "x86" @{ XKT_EXCEL_RUNNING = "1" }
+  Check (($o -match "HATA: Excel a") -and ($o -match '(?m)^DRYRUN: reg add "[^"]+" /v OPEN /t REG_SZ')) "dry run with Excel open reports it and still prints the writes" $o
 
   Write-Host "kur.bat: Mark-of-the-Web -> manual unblock instructions"
   Reset-Options @{}

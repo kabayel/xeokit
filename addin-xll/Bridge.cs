@@ -183,6 +183,16 @@ namespace XktAddin
         // Rows of the "Ayarlar" sheet -> the data sheet name (B of the row whose A is "Sayfa"), or null.
         public static string ReadSheetSetting(object[][] rows) => SettingValue(rows, "Sayfa");
 
+        // Whether `url` can be the viewer server address: an absolute http:// or https:// URL with a non-empty host.  Plain
+        // http works here (an intranet server), unlike the Office Add-in, which needs https.  XLL only: no JavaScript twin.
+        public static bool IsValidServerUrl(string url)
+        {
+            Uri uri;
+            if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) return false;
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+            return !string.IsNullOrEmpty(uri.Host);
+        }
+
         // Whether a selection on `sheetName` is sent to the viewer: never on the "Ayarlar" sheet; only on the "Sayfa" sheet
         // when one is set; on any sheet otherwise.  Names are compared in canon form.
         public static bool ShouldHandle(string sheetName, string settingSheet)

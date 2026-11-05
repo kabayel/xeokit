@@ -12,14 +12,15 @@ Gerekenler
 
 Kurulum
 -------
-1. Excel'i kapatın.
+1. Excel'i kapatın. Excel açıksa kur.bat hiçbir şey yapmadan durur ("HATA: Excel açık.").
 2. (Önerilir) İndirdiğiniz ZIP dosyasına sağ tıklayın > Özellikler > alttaki "Engellemeyi kaldır"
    kutusunu işaretleyin > Tamam. Böylece ZIP'ten çıkan dosyalar internetten gelmiş sayılmaz.
 3. ZIP'in tamamını bir klasöre açın (Tümünü ayıkla).
 4. Açılan klasörde kur.bat dosyasını çift tıklayın. Sunucu adresini de vermek isterseniz komut
    isteminden çalıştırın:
        kur.bat https://sunucu.adresi
-   Adres https:// ile başlamalıdır (http:// yalnız aynı bilgisayardaki localhost için).
+   Adres http:// veya https:// ile başlamalıdır. Kurum içi bir http:// adresi de çalışır;
+   https:// önerilir.
    Adres verilmezse Excel'de Model sekmesi > "Sunucu adresi…" düğmesiyle girilebilir.
 5. Excel'i açın; "Model" sekmesi görünür.
 
@@ -61,6 +62,7 @@ ve kurulum klasörü (günlük ve bölmedeki oturum dahil) silinir; sunucu adres
 Sorun olursa
 ------------
 - Bölmede "WebView2 başlatılamadı" yazarsa WebView2 Runtime'ı yukarıdaki bağlantıdan kurun.
+- "Sayfa yüklenemedi" yazarsa sunucuya ulaşılamıyordur: adresi Model > "Sunucu adresi…" ile denetleyin.
 - "Model" sekmesi yoksa: Dosya > Seçenekler > Eklentiler > Yönet: Excel Eklentileri > Git;
   "XKT Model Görüntüleyici" işaretli olmalıdır.
 - Eklentinin günlüğü: %LOCALAPPDATA%\XktExcelAddin\log.txt

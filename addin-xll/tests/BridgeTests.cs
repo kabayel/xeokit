@@ -137,6 +137,12 @@ namespace XktAddin.Tests
             Check("ReadSheetSetting: empty B gives null", Bridge.ReadSheetSetting(new[] { R("Sayfa", "") }) == null);
             Check("ReadSheetSetting: missing row gives null", Bridge.ReadSheetSetting(new[] { R("Sunucu", "x") }) == null);
 
+            // IsValidServerUrl (Ruling X10: any absolute http:// or https:// address with a host)
+            foreach (var url in new[] { "http://sunucu", "https://sunucu:8443/", "http://localhost:3002", "  https://model.firma.com  " })
+                Check("IsValidServerUrl accepts " + url.Trim(), Bridge.IsValidServerUrl(url));
+            foreach (var url in new[] { "ftp://x", "sunucu", "http://", "http:///path", "", null, "file:///C:/x" })
+                Check("IsValidServerUrl rejects " + (url == null ? "null" : "\"" + url + "\""), !Bridge.IsValidServerUrl(url));
+
             // ShouldHandle (Ruling X4: ("VERI", "veri") replaces ("veri", "VERİ"); the dotted İ is not folded, as in the JS canon)
             Check("ShouldHandle: the Ayarlar sheet is never data", !Bridge.ShouldHandle("Ayarlar", null));
             Check("ShouldHandle: the Sayfa sheet itself", Bridge.ShouldHandle("Veri", "Veri"));
