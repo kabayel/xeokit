@@ -656,7 +656,7 @@ const sha = (text, n) => crypto.createHash("sha1").update(text).digest("hex").sl
 const index = new Map();            // id -> { full, rel, bytes, mtime }  (every .xkt found by the last scan)
 
 /** Scans the models folder: { name, path, folders: [...], items: [{ id, file, name, bytes }], bytes, count }. */
-function scan({ full = false } = {}) {
+function scan({ full = false, index: withIndex = true } = {}) {
   index.clear();
   const walk = (dir, rel, depth) => {
     const node = { name: rel ? path.basename(dir) : "", path: rel, folders: [], items: [], bytes: 0, count: 0 };
@@ -681,11 +681,16 @@ function scan({ full = false } = {}) {
     return node;
   };
   const tree = walk(modelsDir, "", 0);
-  refreshIndex({ full });
+  if (withIndex) refreshIndex({ full });
   return tree;
 }
-let lastTree = scan();
-console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`);
+// The tree is scanned before the server listens; the attribute index (every .xkt is opened once on a fresh server)
+// is built right after, so a hosting panel waiting for the port (Passenger) does not time out on a large model folder.
+let lastTree = scan({ index: false });
+function buildIndexAfterStart() {
+  try { refreshIndex(); console.log(`attribute index: ${indexedCount()} files, ${lastIndexMs} ms`); }
+  catch (e) { console.error("attribute index failed:", e.message || e); }
+}
 
 // POST /api/find { rows: [{ header: cell, ... }] }: the model files containing the rows' key attribute values
 async function findFiles(req, res) {
@@ -699,6 +704,7 @@ async function findFiles(req, res) {
       const file = e && path.basename(e.full);
       return e && { file, name: file.replace(/\.xkt$/i, ""), bytes: e.bytes, path: e.rel };
     };
+    if (!attrIndex) return sendJson(res, 503, { error: "öznitelik dizini hazırlanıyor, az sonra yeniden deneyin" });
     sendJson(res, 200, findResponse(attrIndex, rows, info));
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
@@ -918,3 +924,4 @@ const listening = () => {
 };
 if (typeof port === "number") server.listen(port, host, listening);
 else server.listen(port, listening);
+setImmediate(buildIndexAfterStart);
