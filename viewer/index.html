@@ -1283,14 +1283,23 @@ function addinPost(msg) {
   if (target) target.postMessage(msg, location.origin);
 }
 const ADDIN_PICK_LIMIT = 500;          // rows sent to the pane per pick (the pane searches the sheet for each)
+const ADDIN_VALUE_LIMIT = 5000;        // distinct attribute values sent to the pane per pick (reverse match by value)
 const addinKeyAttributes = () => (settingsApi && Array.isArray(settingsApi.keyAttributes) && settingsApi.keyAttributes.length
   ? settingsApi.keyAttributes : DEFAULT_KEY_ATTRIBUTES);
 function addinPicked() {
   const keys = addinKeyAttributes();
   const rows = [], seen = new Set();     // one row per distinct key set, at most ADDIN_PICK_LIMIT of them
+  const values = new Map();              // canon -> first spelling: every value of every picked component, any attribute name
   for (const id of picked3d) {
-    if (rows.length >= ADDIN_PICK_LIMIT) break;
-    const byName = new Map(Object.entries(attributesOf(id)).map(([k, v]) => [canon(k), v]));
+    const attrs = attributesOf(id);
+    for (const v of Object.values(attrs)) {
+      if (values.size >= ADDIN_VALUE_LIMIT) break;
+      const text = v === undefined || v === null ? "" : String(v);
+      const c = canon(text);
+      if (c.length >= 3 && !values.has(c)) values.set(c, text);
+    }
+    if (rows.length >= ADDIN_PICK_LIMIT) continue;
+    const byName = new Map(Object.entries(attrs).map(([k, v]) => [canon(k), v]));
     const row = {};
     for (const label of keys) {
       const v = byName.get(canon(label));
@@ -1302,7 +1311,7 @@ function addinPicked() {
     seen.add(sig);
     rows.push(row);
   }
-  addinPost({ type: "picked", rows });
+  addinPost({ type: "picked", rows, values: [...values.values()] });
 }
 // "show" requests are serialised: only one runs at a time (no parallel loads), a newer request replaces any request still
 // waiting, and a running request that has been superseded finishes its load but does not apply its selection.
