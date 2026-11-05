@@ -28,6 +28,7 @@ import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
 import { planFile } from "./db/static-file.mjs";
+import { createThrottle, clientAddress } from "./db/login-throttle.mjs";
 import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -289,16 +290,26 @@ function setSessionCookie(req, res, token, maxAge) {
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Login attempt limit: 5 wrong passwords per 15 minutes per user name and per client address, counted in this process
+// only (a restart forgets them); further tries answer 429 with Retry-After until the oldest failure leaves the window.
+const loginThrottle = createThrottle();
 async function login(req, res) {
   try {
     const body = await readBody(req, 4096);
     const username = String(body.username ?? "").trim().slice(0, 64);
     const given = String(body.password ?? "");
+    const keys = ["u:" + username.toLowerCase(), "a:" + clientAddress(req)];
+    const wait = Math.max(...keys.map((k) => { const c = loginThrottle.check(k); return c.blocked ? c.retryAfterSeconds : 0; }));
+    if (wait) {
+      res.setHeader("Retry-After", wait);
+      return sendJson(res, 429, { error: `Çok fazla deneme: ${Math.ceil(wait / 60)} dakika sonra yeniden deneyin.` });
+    }
     const { rows } = await pool.query(
       "select id, username, display_name, email, is_admin, password_hash, is_active from users where lower(username) = lower($1)", [username]);
     const u = rows[0];
     const ok = u ? verifyPassword(given, u.password_hash) && u.is_active : (verifyPassword(given, DUMMY_HASH), false);
-    if (!ok) { await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
+    if (!ok) { keys.forEach((k) => loginThrottle.fail(k)); await delay(500); return sendJson(res, 401, { error: "Kullanıcı adı veya parola yanlış." }); }
+    loginThrottle.clear(keys[0]);
     for (const [t, s] of sessions) if (s.expires < Date.now()) sessions.delete(t);
     const token = crypto.randomBytes(24).toString("base64url");
     const session = sessionRow(u, Date.now() + SESSION_MS);
