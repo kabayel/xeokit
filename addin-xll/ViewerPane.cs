@@ -18,11 +18,14 @@ namespace XktAddin
     [ClassInterface(ClassInterfaceType.AutoDual)]
     public class ViewerPane : UserControl
     {
+        readonly Panel statusStrip;          // label + reconnect button above the page
         readonly Label statusLabel;
+        readonly Button reconnectButton;     // shown only while the pane's own error is displayed
         readonly WebView2 webView;
         readonly JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         Task initTask;
         string serverOrigin;   // e.g. "http://localhost:3002"; navigations and messages from elsewhere are refused
+        string lastServerUrl;  // the address of the last navigation requested, kept for the reconnect button
         bool paneError;        // the status line holds the pane's own error (UI thread only); a successful navigation clears it
 
         // keyAttributes from the page's "ready" message (null when the page did not send any).
@@ -40,16 +43,31 @@ namespace XktAddin
             webView = new WebView2 { Dock = DockStyle.Fill };
             statusLabel = new Label
             {
-                Dock = DockStyle.Top,
+                Dock = DockStyle.Fill,
                 AutoSize = false,
-                Height = 40,
                 Padding = new Padding(6, 4, 6, 4),
+            };
+            reconnectButton = new Button
+            {
+                Text = "Yeniden bağlan",
+                Dock = DockStyle.Right,
+                Width = 110,
+                Visible = false,
+            };
+            reconnectButton.Click += async (s, e) => await ReconnectAsync();
+            statusStrip = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 40,
                 BackColor = Color.FromArgb(255, 248, 225),
                 Visible = false,
             };
-            // Docking runs from the last child to the first: the label takes the top, the WebView2 fills the rest.
+            // Docking runs from the last child to the first: the button takes the right edge, the label the rest.
+            statusStrip.Controls.Add(statusLabel);
+            statusStrip.Controls.Add(reconnectButton);
+            // Likewise the strip takes the top and the WebView2 fills the rest.
             Controls.Add(webView);
-            Controls.Add(statusLabel);
+            Controls.Add(statusStrip);
         }
 
         // Starts WebView2 on first use, then loads <serverUrl>/?addin=1.  Never throws: failures are logged and shown.
@@ -59,6 +77,7 @@ namespace XktAddin
             try
             {
                 target = serverUrl.TrimEnd('/') + "/?addin=1";
+                lastServerUrl = serverUrl;
                 serverOrigin = OriginOf(serverUrl);
                 ServerUrl = serverUrl;
                 if (initTask == null) initTask = InitAsync();
@@ -119,8 +138,18 @@ namespace XktAddin
             {
                 paneError = error && !string.IsNullOrEmpty(text);
                 statusLabel.Text = text ?? "";
-                statusLabel.Visible = !string.IsNullOrEmpty(text);
+                statusStrip.Visible = !string.IsNullOrEmpty(text);
+                reconnectButton.Visible = paneError;
             });
+        }
+
+        // The button: navigates to the last server address again.  A WebView2 whose browser process has exited is not re-created here.
+        async Task ReconnectAsync()
+        {
+            var url = lastServerUrl;
+            if (url == null) return;
+            Log.Write("reconnect " + url);
+            await NavigateAsync(url);
         }
 
         async Task InitAsync()
@@ -134,7 +163,14 @@ namespace XktAddin
             core.NavigationCompleted += OnNavigationCompleted;
             core.WebMessageReceived += OnWebMessageReceived;
             core.NewWindowRequested += OnNewWindowRequested;
+            core.ProcessFailed += OnProcessFailed;
             Log.Write("webview started " + env.BrowserVersionString);
+        }
+
+        void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            Log.Write("webview process failed " + e.ProcessFailedKind);
+            ShowError("Görüntüleyici çöktü: " + e.ProcessFailedKind);
         }
 
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
