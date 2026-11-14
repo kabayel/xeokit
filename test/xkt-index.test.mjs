@@ -194,3 +194,16 @@ test("failedCount counts the files that could not be read", () => {
   assert.equal(failedCount(buildIndex({ files: [], keyAttributes: ["UID"] })), 0);
   assert.equal(failedCount(null), 0);
 });
+
+test("a corrupt element count or size that runs past the end of the file throws Truncated and the build marks it failed", async () => {
+  const counts = path.join(dir, "huge-count.xkt"), size = path.join(dir, "huge-size.xkt");
+  const a = Buffer.alloc(12); a.writeUInt32LE(0x8000000c, 0); a.writeUInt32LE(0x7fffffff, 4); fs.writeFileSync(counts, a);
+  const b = Buffer.alloc(12); b.writeUInt32LE(0x8000000c, 0); b.writeUInt32LE(1, 4); b.writeUInt32LE(0xfffffff0, 8); fs.writeFileSync(size, b);
+  for (const f of [counts, size]) {
+    assert.throws(() => readXktMeta(f), /Truncated/);
+    await assert.rejects(readXktMetaAsync(f), /Truncated/);
+  }
+  const files = [{ id: "c1", full: counts, mtime: 1 }, { id: "c2", full: size, mtime: 1 }];
+  assert.equal(failedCount(buildIndex({ files, keyAttributes: ["UID"] })), 2);
+  assert.equal(failedCount(await buildIndexAsync({ files, keyAttributes: ["UID"] })), 2);
+});
