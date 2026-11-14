@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DnaLibrary Name="K-Tech_addons" RuntimeVersion="v4.0" Language="C#">
+  <ExternalLibrary Path="K-Tech_addons.dll" ExplicitExports="false" LoadFromBytes="true" Pack="true" IncludePdb="false" />
+  <Reference Path="Microsoft.Web.WebView2.Core.dll" Pack="true" />
+  <Reference Path="Microsoft.Web.WebView2.WinForms.dll" Pack="true" />
+</DnaLibrary>

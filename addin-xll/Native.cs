@@ -2,7 +2,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace XktAddin
+namespace KTechAddons
 {
     internal static class Native
     {

@@ -304,6 +304,8 @@
     ["Excel eklentisinin bölmesi katalogdan kendiliğinden açılır", "The Excel add-in pane opens by itself from the catalog", "Панель надстройки Excel открывается сама из каталога"],
     ["Excel eklentisi yan yüklenmiş olmalı; şablon sunucu adresini taşır", "The Excel add-in must be sideloaded; the template carries the server address", "Надстройка Excel должна быть загружена вручную; шаблон содержит адрес сервера"],
     ["İndirilemedi: ", "Could not download: ", "Не удалось скачать: "],
+    ["Eklentinin yeni sürümü var: {latest} (sizdeki: {current}).", "A newer version of the add-in is available: {latest} (yours: {current}).", "Доступна новая версия надстройки: {latest} (у вас: {current})."],
+    ["İndir", "Download", "Скачать"],
     ["Excel eklentisini indir (ZIP)", "Download the Excel add-in (ZIP)", "Скачать надстройку Excel (ZIP)"],
     ["Manifestsiz Excel eklentisi: ZIP'i açıp kur.bat çalıştırın", "Manifest-free Excel add-in: unzip it and run kur.bat", "Надстройка Excel без манифеста: распакуйте ZIP и запустите kur.bat"],
     // Excel attribute updates

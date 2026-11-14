@@ -1,9 +1,9 @@
-// Add-in log: %LOCALAPPDATA%\XktExcelAddin\log.txt, one time-stamped line per call.  Never throws.
+// Add-in log: %LOCALAPPDATA%\K-Tech_addons\log.txt, one time-stamped line per call.  Never throws.
 using System;
 using System.Globalization;
 using System.IO;
 
-namespace XktAddin
+namespace KTechAddons
 {
     public static class Log
     {
@@ -11,7 +11,7 @@ namespace XktAddin
         static readonly object Gate = new object();
 
         public static string FilePath =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XktExcelAddin", "log.txt");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "K-Tech_addons", "log.txt");
 
         public static void Write(string line)
         {

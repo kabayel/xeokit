@@ -7,7 +7,7 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace XktAddin
+namespace KTechAddons
 {
     internal static class KeyAttributes
     {

@@ -6,8 +6,8 @@
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
     <ProjectGuid>{6B1E2C47-3F8A-4D2B-9C1E-5A7F0D3B8E21}</ProjectGuid>
     <OutputType>Library</OutputType>
-    <RootNamespace>XktAddin</RootNamespace>
-    <AssemblyName>XktAddin</AssemblyName>
+    <RootNamespace>KTechAddons</RootNamespace>
+    <AssemblyName>K-Tech_addons</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <LangVersion>7.3</LangVersion>
     <FileAlignment>512</FileAlignment>
@@ -50,7 +50,7 @@
     <Compile Include="ViewerPane.cs" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="XktAddin-AddIn.dna" />
+    <None Include="K-Tech_addons-AddIn.dna" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ExcelDna.AddIn" Version="1.9.0" />
@@ -61,7 +61,7 @@
     </PackageReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <!-- The Excel interop types are embedded into XktAddin.dll (no PIA at runtime): the package's reference gets
+  <!-- The Excel interop types are embedded into K-Tech_addons.dll (no PIA at runtime): the package's reference gets
        EmbedInteropTypes and is not copied to the output, so Excel-DNA does not pack or ship it. -->
   <Target Name="EmbedExcelInteropTypes" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>

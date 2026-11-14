@@ -1,14 +1,14 @@
-// Per-user add-in settings in HKCU\Software\Xkt\ExcelAddin: ServerUrl (string) and AutoShow ("1" opens the pane on load).
+// Per-user add-in settings in HKCU\Software\K-Tech_addons: ServerUrl (string) and AutoShow ("1" opens the pane on load).
 // The server address of a workbook with an "Ayarlar" sheet comes from that sheet first (ResolveServerUrl).
 using System;
 using Microsoft.Win32;
 using Excel = Microsoft.Office.Interop.Excel;
 
-namespace XktAddin
+namespace KTechAddons
 {
     internal static class Settings
     {
-        const string KeyPath = @"Software\Xkt\ExcelAddin";
+        const string KeyPath = @"Software\K-Tech_addons";
 
         // The saved server address, trimmed; null when it is missing or empty.
         public static string ServerUrl

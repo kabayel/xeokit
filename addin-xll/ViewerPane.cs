@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace XktAddin
+namespace KTechAddons
 {
     [ComVisible(true)]
     [ClassInterface(ClassInterfaceType.AutoDual)]
@@ -70,13 +70,13 @@ namespace XktAddin
             Controls.Add(statusStrip);
         }
 
-        // Starts WebView2 on first use, then loads <serverUrl>/?addin=1.  Never throws: failures are logged and shown.
+        // Starts WebView2 on first use, then loads <serverUrl>/?addin=1&v=<add-in version>.  Never throws: failures are logged and shown.
         public async Task NavigateAsync(string serverUrl)
         {
             string target;
             try
             {
-                target = serverUrl.TrimEnd('/') + "/?addin=1";
+                target = serverUrl.TrimEnd('/') + "/?addin=1&v=" + AddIn.Version;
                 lastServerUrl = serverUrl;
                 serverOrigin = OriginOf(serverUrl);
                 ServerUrl = serverUrl;
@@ -164,7 +164,7 @@ namespace XktAddin
         async Task InitAsync()
         {
             var dataFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XktExcelAddin", "WebView2");
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "K-Tech_addons", "WebView2");
             var env = await CoreWebView2Environment.CreateAsync(null, dataFolder);
             await webView.EnsureCoreWebView2Async(env);
             var core = webView.CoreWebView2;

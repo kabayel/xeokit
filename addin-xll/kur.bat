@@ -1,11 +1,14 @@
 @echo off
 rem Installs the XKT Excel add-in (XLL) for the current user:  kur.bat [server-address]
-rem Copies this folder to %LOCALAPPDATA%\XktExcelAddin, names the XLLs XktAddin.xll / XktAddin64.xll, adds the one that
+rem Copies this folder to %LOCALAPPDATA%\K-Tech_addons, names the XLLs K-Tech_addons.xll / K-Tech_addons64.xll, adds the one that
 rem matches Office's bitness to Excel's add-in list (the first missing name in the run OPEN, OPEN1, OPEN2 ...) and, when an address is
 rem given, stores it as the add-in's server address.  It changes no security setting: a Mark-of-the-Web or the signature
 rem notice is reported with the manual steps (OKUBENI.txt), never removed or bypassed.  It refuses to run while Excel is
 rem open, because Excel rewrites its add-in list when it closes and would drop the new entry.
-rem For tests: XKT_OPTIONS_KEY (Excel's Options key), XKT_INSTALL_DIR, XKT_PLATFORM (x86/x64), XKT_DRYRUN=1 (every
+rem An older install is migrated: its settings key HKCU\Software\Xkt\ExcelAddin is copied to HKCU\Software\K-Tech_addons and
+rem removed, its WebView2 session folder is moved, its folder %LOCALAPPDATA%\XktExcelAddin is deleted, and its entry in Excel's
+rem add-in list is rewritten to the new file (an entry that already points at the new file is left alone).
+rem For tests: XKT_OPTIONS_KEY (Excel's Options key), XKT_INSTALL_DIR, XKT_SETTINGS_KEY, XKT_OLD_INSTALL_DIR, XKT_OLD_SETTINGS_KEY, XKT_PLATFORM (x86/x64), XKT_DRYRUN=1 (every
 rem write is printed as "DRYRUN: <command>" instead; reads still run; an open Excel is reported but not refused),
 rem XKT_EXCEL_RUNNING=1 / 0 (Excel counts as open / closed instead of asking tasklist).
 setlocal
@@ -17,12 +20,18 @@ set "URL=%~1"
 set "KEY=%XKT_OPTIONS_KEY%"
 if not defined KEY set "KEY=HKCU\Software\Microsoft\Office\16.0\Excel\Options"
 set "DEST=%XKT_INSTALL_DIR%"
-if not defined DEST set "DEST=%LOCALAPPDATA%\XktExcelAddin"
+if not defined DEST set "DEST=%LOCALAPPDATA%\K-Tech_addons"
+set "OLDDEST=%XKT_OLD_INSTALL_DIR%"
+if not defined OLDDEST set "OLDDEST=%LOCALAPPDATA%\XktExcelAddin"
+set "SETKEY=%XKT_SETTINGS_KEY%"
+if not defined SETKEY set "SETKEY=HKCU\Software\K-Tech_addons"
+set "OLDSETKEY=%XKT_OLD_SETTINGS_KEY%"
+if not defined OLDSETKEY set "OLDSETKEY=HKCU\Software\Xkt\ExcelAddin"
 set "DO=" & set "QUIET=>nul"
 if "%XKT_DRYRUN%"=="1" (set "DO=echo DRYRUN:" & set "QUIET=")
 
 echo XKT Excel eklentisi kuruluyor...
-for %%F in ("XktAddin-AddIn-packed.xll" "XktAddin-AddIn64-packed.xll" "x86\WebView2Loader.dll" "x64\WebView2Loader.dll") do (
+for %%F in ("K-Tech_addons-AddIn-packed.xll" "K-Tech_addons-AddIn64-packed.xll" "x86\WebView2Loader.dll" "x64\WebView2Loader.dll") do (
   if not exist "%SRC%%%~F" goto :fail_src
 )
 
@@ -42,37 +51,60 @@ if not defined PLATFORM for /f "tokens=3" %%P in ('reg query "HKLM\SOFTWARE\Micr
 if not defined PLATFORM if exist "%ProgramW6432%\Microsoft Office\root\Office16\EXCEL.EXE" set "PLATFORM=x64"
 if not defined PLATFORM if exist "%ProgramW6432%\Microsoft Office\Office16\EXCEL.EXE" set "PLATFORM=x64"
 if not defined PLATFORM set "PLATFORM=x86"
-if /i "%PLATFORM%"=="x64" (set "XLL=%DEST%\XktAddin64.xll") else set "XLL=%DEST%\XktAddin.xll"
+if /i "%PLATFORM%"=="x64" (set "XLL=%DEST%\K-Tech_addons64.xll") else set "XLL=%DEST%\K-Tech_addons.xll"
 
 rem ---- Files
 %DO% xcopy "%SRC%*" "%DEST%" /Y /I /E /Q %QUIET% || goto :fail_copy
-%DO% move /y "%DEST%\XktAddin-AddIn-packed.xll" "%DEST%\XktAddin.xll" %QUIET% || goto :fail_copy
-%DO% move /y "%DEST%\XktAddin-AddIn64-packed.xll" "%DEST%\XktAddin64.xll" %QUIET% || goto :fail_copy
+%DO% move /y "%DEST%\K-Tech_addons-AddIn-packed.xll" "%DEST%\K-Tech_addons.xll" %QUIET% || goto :fail_copy
+%DO% move /y "%DEST%\K-Tech_addons-AddIn64-packed.xll" "%DEST%\K-Tech_addons64.xll" %QUIET% || goto :fail_copy
+
+rem ---- An older install (XktExcelAddin): keep the pane's login session, then remove the folder; copy its settings once
+if exist "%OLDDEST%\" (
+  if exist "%OLDDEST%\WebView2\" if not exist "%DEST%\WebView2\" %DO% move "%OLDDEST%\WebView2" "%DEST%\WebView2" %QUIET%
+  %DO% rmdir /s /q "%OLDDEST%"
+  echo Eski kurulum klasörü kaldırıldı: "%OLDDEST%"
+)
+reg query "%OLDSETKEY%" >nul 2>&1 && (
+  reg query "%SETKEY%" >nul 2>&1 || (
+    %DO% reg copy "%OLDSETKEY%" "%SETKEY%" /s /f %QUIET% || goto :fail_reg
+    echo Eski ayarlar taşındı: "%OLDSETKEY%" ^> "%SETKEY%"
+  )
+  %DO% reg delete "%OLDSETKEY%" /f %QUIET%
+)
 
 rem ---- Excel's add-in list is the unbroken run OPEN, OPEN1, OPEN2 ... (Excel stops at the first missing name):
-rem      already in it, or the first missing name
-set "SLOT=" & set "FOUND="
+rem      already in it (EXACT), an older/other copy of ours (STALE: rewritten in place), or the first missing name
+set "SLOT=" & set "EXACT=" & set "STALE="
 set /a I=0
 :scan
 if %I% GTR 200 goto :fail_full
 call :name %I%
 reg query "%KEY%" /v %N% >nul 2>&1
 if errorlevel 1 (set "SLOT=%N%" & goto :scanned)
-reg query "%KEY%" /v %N% 2>nul | findstr /i "XktExcelAddin" >nul
-if not errorlevel 1 if not defined FOUND set "FOUND=%N%"
+rem the value compared in batch (findstr cannot match non-ASCII user names in a path)
+set "CUR="
+for /f "tokens=1,2,*" %%A in ('reg query "%KEY%" /v %N% 2^>nul') do if /i "%%A"=="%N%" set "CUR=%%C"
+set "CUR=%CUR:"=%"
+if /i "%CUR%"=="/R %XLL%" (
+  if not defined EXACT set "EXACT=%N%"
+) else (
+  reg query "%KEY%" /v %N% 2>nul | findstr /i /c:"XktExcelAddin" /c:"K-Tech_addons" >nul
+  if not errorlevel 1 if not defined STALE set "STALE=%N%"
+)
 set /a I+=1
 goto :scan
 :scanned
-if defined FOUND (
-  set "REGMSG=zaten kayıtlı (%FOUND%)"
-  echo Excel eklenti listesinde zaten kayıtlı: %FOUND%
+if defined EXACT (
+  set "REGMSG=zaten kayıtlı (%EXACT%)"
+  echo Excel eklenti listesinde zaten kayıtlı: %EXACT%
   goto :url
 )
+if defined STALE set "SLOT=%STALE%"
 set DATA=/R "%XLL%"
 setlocal EnableDelayedExpansion
 %DO% reg add "!KEY!" /v !SLOT! /t REG_SZ /d "!DATA:"=\"!" /f %QUIET% || (endlocal & goto :fail_reg)
 endlocal
-set "REGMSG=%SLOT% değerine eklendi"
+if defined STALE (set "REGMSG=%SLOT% değeri güncellendi") else set "REGMSG=%SLOT% değerine eklendi"
 
 rem ---- Server address (optional)
 :url
@@ -93,7 +125,7 @@ if not defined URLOK (
   set "URLMSG=geçersiz, saklanmadı"
   goto :checks
 )
-%DO% reg add "HKCU\Software\Xkt\ExcelAddin" /v ServerUrl /t REG_SZ /d "%URL%" /f %QUIET% || goto :fail_reg
+%DO% reg add "%SETKEY%" /v ServerUrl /t REG_SZ /d "%URL%" /f %QUIET% || goto :fail_reg
 set "URLMSG=saklandı"
 
 rem ---- Checks that only produce messages
@@ -103,8 +135,8 @@ for %%K in ("HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE
   reg query %%K /v pv >nul 2>&1 && set "WV2=1"
 )
 set "MOTW="
-call :motw "%SRC%XktAddin-AddIn-packed.xll"
-call :motw "%SRC%XktAddin-AddIn64-packed.xll"
+call :motw "%SRC%K-Tech_addons-AddIn-packed.xll"
+call :motw "%SRC%K-Tech_addons-AddIn64-packed.xll"
 
 echo.
 echo ===== Özet =====
@@ -118,8 +150,8 @@ if not defined MOTW goto :notice
 echo.
 echo UYARI: Dosyalar internetten indirilmiş olarak işaretli. Excel engelli bir eklentiyi yüklemez.
 echo   Her iki XLL dosyası için: dosyaya sağ tıklayın ^> Özellikler ^> "Engellemeyi kaldır" kutusunu işaretleyin ^> Tamam
-echo     "%DEST%\XktAddin.xll"
-echo     "%DEST%\XktAddin64.xll"
+echo     "%DEST%\K-Tech_addons.xll"
+echo     "%DEST%\K-Tech_addons64.xll"
 echo   Ya da ZIP dosyasında aynı işlemi yapıp ZIP'i yeniden açın ve kur.bat'ı yeniden çalıştırın.
 :notice
 echo.

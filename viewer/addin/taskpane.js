@@ -4,8 +4,8 @@ import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findS
          makeSelectionGate } from "./addin-logic.mjs";
 
 const SETTINGS_SHEET = "Ayarlar";
-const DEFAULT_KEYS = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UID",
-                      "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+const DEFAULT_KEYS = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
+                      "Test Company", "Montage Company"];
 const ROW_LIMIT = 500;   // the server's /api/find limit
 const REVERSE_MAX_ROWS = 50000;   // bigger sheets: no reverse lookup
 const GATE_GRACE_MS = 300;

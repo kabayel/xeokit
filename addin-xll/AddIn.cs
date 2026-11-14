@@ -11,7 +11,7 @@ using ExcelDna.Integration;
 using ExcelDna.Integration.CustomUI;
 using Excel = Microsoft.Office.Interop.Excel;
 
-namespace XktAddin
+namespace KTechAddons
 {
     public class AddIn : IExcelAddIn
     {
@@ -27,9 +27,13 @@ namespace XktAddin
         // Workbooks (FullName, or Name while unsaved) whose Ayarlar sheet has opened the pane once in this Excel session.
         static readonly HashSet<string> autoShown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // The add-in version (AssemblyVersion without the build number), e.g. "1.1.0": shown in the ribbon and sent to the
+        // viewer page, which tells the user when the server offers a newer package.
+        public static string Version => typeof(AddIn).Assembly.GetName().Version.ToString(3);
+
         public void AutoOpen()
         {
-            Log.Write("AutoOpen");
+            Log.Write("AutoOpen " + Version);
             PinWebView2Loader();
             Guard("events", SubscribeExcel);
             PaneHost.PaneCreated += OnPaneCreated;

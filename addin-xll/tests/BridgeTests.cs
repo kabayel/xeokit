@@ -3,9 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using XktAddin;
+using KTechAddons;
 
-namespace XktAddin.Tests
+namespace KTechAddons.Tests
 {
     internal static class BridgeTests
     {
@@ -169,8 +169,8 @@ namespace XktAddin.Tests
 
             // DefaultKeyAttributes
             Check("DefaultKeyAttributes is the shared default list", Bridge.DefaultKeyAttributes.SequenceEqual(new[] {
-                "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UID",
-                "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code" }));
+                "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
+                "Test Company", "Montage Company", }));
         }
     }
 }

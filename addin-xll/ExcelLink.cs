@@ -9,7 +9,7 @@ using System.Linq;
 using System.Web.Script.Serialization;
 using Excel = Microsoft.Office.Interop.Excel;
 
-namespace XktAddin
+namespace KTechAddons
 {
     internal sealed class ExcelLink
     {

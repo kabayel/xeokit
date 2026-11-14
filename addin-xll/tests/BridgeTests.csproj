@@ -6,7 +6,7 @@
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
     <ProjectGuid>{9D4A7E12-6C3B-4F58-A1E9-0B2C8D5F7A36}</ProjectGuid>
     <OutputType>Exe</OutputType>
-    <RootNamespace>XktAddin.Tests</RootNamespace>
+    <RootNamespace>KTechAddons.Tests</RootNamespace>
     <AssemblyName>BridgeTests</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <LangVersion>7.3</LangVersion>

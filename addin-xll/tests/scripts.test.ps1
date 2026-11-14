@@ -8,7 +8,10 @@ $src = Split-Path -Parent $here
 $testKey = "HKCU:\Software\Xkt\Test\Options"
 $testKeyReg = "HKCU\Software\Xkt\Test\Options"
 $work = Join-Path $env:TEMP ("Xkt Kur Testi " + [char]0x00E7 + [char]0x011F + [char]0x00FC + " " + [guid]::NewGuid().ToString("N").Substring(0, 6))
-$installDir = Join-Path $work ("Hedef Klas" + [char]0x00F6 + "r\XktExcelAddin")
+$installDir = Join-Path $work ("Hedef Klas" + [char]0x00F6 + "r\K-Tech_addons")
+$oldInstallDir = Join-Path $work "XktExcelAddin"
+$settingsKeyReg = "HKCU\Software\Xkt\Test\Settings"
+$oldSettingsKeyReg = "HKCU\Software\Xkt\Test\OldSettings"
 $failures = 0
 
 function Check([bool]$ok, [string]$what, [string]$output) {
@@ -62,6 +65,9 @@ function Run([string]$script, [string]$arguments = "", [string]$platform = "x86"
   $psi.EnvironmentVariables["XKT_DRYRUN"] = "1"
   $psi.EnvironmentVariables["XKT_OPTIONS_KEY"] = $testKeyReg
   $psi.EnvironmentVariables["XKT_INSTALL_DIR"] = $installDir
+  $psi.EnvironmentVariables["XKT_OLD_INSTALL_DIR"] = $oldInstallDir
+  $psi.EnvironmentVariables["XKT_SETTINGS_KEY"] = $settingsKeyReg
+  $psi.EnvironmentVariables["XKT_OLD_SETTINGS_KEY"] = $oldSettingsKeyReg
   $psi.EnvironmentVariables["XKT_PLATFORM"] = $platform
   $psi.EnvironmentVariables["XKT_EXCEL_RUNNING"] = "0"
   foreach ($k in $envOverride.Keys) {
@@ -82,17 +88,16 @@ try {
   foreach ($f in "kur.bat", "kaldir.bat") {
     if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $work }
   }
-  foreach ($f in "XktAddin-AddIn-packed.xll", "XktAddin-AddIn64-packed.xll", "x86\WebView2Loader.dll", "x64\WebView2Loader.dll") {
+  foreach ($f in "K-Tech_addons-AddIn-packed.xll", "K-Tech_addons-AddIn64-packed.xll", "x86\WebView2Loader.dll", "x64\WebView2Loader.dll") {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $work $f)) | Out-Null
     Set-Content -Path (Join-Path $work $f) -Value "dummy"
   }
-  $serverBefore = (Get-ItemProperty "HKCU:\Software\Xkt\ExcelAddin" -ErrorAction SilentlyContinue).ServerUrl
 
   Write-Host "kur.bat: empty list -> OPEN, 32-bit XLL"
   Reset-Options @{}
   $o = Run "kur.bat"
-  $ok = ($o -match '(?m)^DRYRUN: xcopy ') -and ($o -match ('(?m)^DRYRUN: reg add "' + [regex]::Escape($testKeyReg) + '" /v OPEN /t REG_SZ /d "/R \\"' + [regex]::Escape($installDir) + '\\XktAddin\.xll\\"" /f'))
-  Check $ok "copies and registers OPEN = /R `"<install>\XktAddin.xll`"" $o
+  $ok = ($o -match '(?m)^DRYRUN: xcopy ') -and ($o -match ('(?m)^DRYRUN: reg add "' + [regex]::Escape($testKeyReg) + '" /v OPEN /t REG_SZ /d "/R \\"' + [regex]::Escape($installDir) + '\\K-Tech_addons\.xll\\"" /f'))
+  Check $ok "copies and registers OPEN = /R `"<install>\K-Tech_addons.xll`"" $o
   Check ((Snapshot) -eq "") "the test key is still empty (dry run wrote nothing)" $o
   Check (-not (Test-Path $installDir)) "the install folder was not created" $o
   Check (-not ($o -match "Engellemeyi kald")) "no Mark-of-the-Web warning for unmarked files" $o
@@ -105,23 +110,55 @@ try {
   Check ((Snapshot) -eq 'OPEN=/R "C:\Other\other.xll"') "OPEN unchanged" $o
 
   Write-Host "kur.bat: already in OPEN2 -> 'zaten kayitli', no write"
-  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Other\b.xll"'; OPEN2 = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"' }
+  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Other\b.xll"'; OPEN2 = ('/R "' + $installDir + '\K-Tech_addons.xll"') }
   $o = Run "kur.bat"
   Check ($o -match ("zaten kay" + [char]0x0131 + "tl" + [char]0x0131)) "says zaten kayıtlı" $o
   Check ($o -notmatch '(?m)^DRYRUN: reg add') "no reg add" $o
 
+  Write-Host "kur.bat: an older XktAddin.xll entry in OPEN1 -> rewritten in place to the new file"
+  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'; OPEN2 = '/R "C:\Other\c.xll"' }
+  $o = Run "kur.bat"
+  $w = @(Reg-Writes $o)
+  Check ($w.Count -eq 1 -and $w[0] -match ('^DRYRUN: reg add "[^"]+" /v OPEN1 /t REG_SZ /d "/R \\"' + [regex]::Escape($installDir) + '\\K-Tech_addons\.xll\\"" /f$')) "rewrites OPEN1, nothing else" $o
+  Check ($o -match ("de" + [char]0x011F + "eri g" + [char]0x00FC + "ncellendi")) "says güncellendi" $o
+
+  Write-Host "kur.bat: 32-bit entry, 64-bit Office -> the entry is rewritten to the 64-bit file"
+  Reset-Options @{ OPEN = ('/R "' + $installDir + '\K-Tech_addons.xll"') }
+  $o = Run "kur.bat" "" "x64"
+  $w = @(Reg-Writes $o)
+  Check ($w.Count -eq 1 -and $w[0] -match '/v OPEN /t REG_SZ /d "/R \\"[^"]*\\K-Tech_addons64\.xll\\"" /f$') "rewrites OPEN to K-Tech_addons64.xll" $o
+
+  Write-Host "kur.bat: older install (folder + settings key) -> session moved, folder removed, settings copied then removed"
+  Reset-Options @{}
+  New-Item -ItemType Directory -Path (Join-Path $oldInstallDir "WebView2") -Force | Out-Null
+  New-Item "HKCU:\Software\Xkt\Test\OldSettings" -Force | Out-Null
+  New-ItemProperty -Path "HKCU:\Software\Xkt\Test\OldSettings" -Name ServerUrl -Value "http://eski:3002" -PropertyType String | Out-Null
+  $o = Run "kur.bat"
+  Check ($o -match ('(?m)^DRYRUN: move "' + [regex]::Escape($oldInstallDir) + '\\WebView2" "' + [regex]::Escape($installDir) + '\\WebView2"')) "moves the WebView2 session folder" $o
+  Check ($o -match ('(?m)^DRYRUN: rmdir /s /q "' + [regex]::Escape($oldInstallDir) + '"')) "removes the old folder" $o
+  Check ($o -match ('(?m)^DRYRUN: reg copy "' + [regex]::Escape($oldSettingsKeyReg) + '" "' + [regex]::Escape($settingsKeyReg) + '" /s /f')) "copies the settings key" $o
+  Check ($o -match ('(?m)^DRYRUN: reg delete "' + [regex]::Escape($oldSettingsKeyReg) + '" /f')) "deletes the old settings key" $o
+  Check ((Test-Path $oldInstallDir) -and (Test-Path "HKCU:\Software\Xkt\Test\OldSettings")) "dry run left both in place" $o
+
+  Write-Host "kaldir.bat: an older install folder is removed too"
+  Reset-Options @{}
+  $o = Run "kaldir.bat"
+  Check ($o -match ('(?m)^DRYRUN: rmdir /s /q "' + [regex]::Escape($oldInstallDir) + '"')) "removes the old folder" $o
+  Remove-Item -LiteralPath $oldInstallDir -Recurse -Force
+  Remove-Item "HKCU:\Software\Xkt\Test\OldSettings" -Force
+
   Write-Host "kur.bat: XKT_PLATFORM=x64 -> 64-bit XLL"
   Reset-Options @{}
   $o = Run "kur.bat" "" "x64"
-  Check ($o -match '(?m)^DRYRUN: reg add "[^"]+" /v OPEN /t REG_SZ /d "/R \\"[^"]*\\XktAddin64\.xll\\"" /f') "registers XktAddin64.xll" $o
+  Check ($o -match '(?m)^DRYRUN: reg add "[^"]+" /v OPEN /t REG_SZ /d "/R \\"[^"]*\\K-Tech_addons64\.xll\\"" /f') "registers K-Tech_addons64.xll" $o
 
   Write-Host "kur.bat: server address argument"
   Reset-Options @{}
   $o = Run "kur.bat" "http://sunucu.example:3002"
-  Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\ExcelAddin" /v ServerUrl /t REG_SZ /d "http://sunucu\.example:3002" /f') "stores ServerUrl" $o
-  Check ((Get-ItemProperty "HKCU:\Software\Xkt\ExcelAddin" -ErrorAction SilentlyContinue).ServerUrl -eq $serverBefore) "the real ServerUrl is unchanged" $o
+  Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\Test\\Settings" /v ServerUrl /t REG_SZ /d "http://sunucu\.example:3002" /f') "stores ServerUrl" $o
+  Check (-not (Test-Path "HKCU:\Software\Xkt\Test\Settings")) "the settings key was not created (dry run)" $o
   $o = Run "kur.bat" "https://sunucu:8443/"
-  Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\ExcelAddin" /v ServerUrl /t REG_SZ /d "https://sunucu:8443/" /f') "stores https://sunucu:8443/" $o
+  Check ($o -match '(?m)^DRYRUN: reg add "HKCU\\Software\\Xkt\\Test\\Settings" /v ServerUrl /t REG_SZ /d "https://sunucu:8443/" /f') "stores https://sunucu:8443/" $o
   foreach ($bad in "http://", "http:///path", "ftp://x", "sunucu", "https://:8443") {
     $o = Run "kur.bat" $bad
     Check (($o -notmatch 'ServerUrl') -and ($o -match "saklanmad")) "does not store $bad" $o
@@ -139,15 +176,15 @@ try {
 
   Write-Host "kur.bat: Mark-of-the-Web -> manual unblock instructions"
   Reset-Options @{}
-  Set-Content -Path (Join-Path $work "XktAddin-AddIn-packed.xll") -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+  Set-Content -Path (Join-Path $work "K-Tech_addons-AddIn-packed.xll") -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
   $o = Run "kur.bat"
   Check (($o -match "Engellemeyi kald") -and ($o -match "zellikler")) "prints the Özellikler / Engellemeyi kaldır steps" $o
   Check ($o -match "Güvenilen Konumlar") "prints the Trusted Location steps" $o
-  $stream = Get-Item -LiteralPath (Join-Path $work "XktAddin-AddIn-packed.xll") -Stream Zone.Identifier -ErrorAction SilentlyContinue
+  $stream = Get-Item -LiteralPath (Join-Path $work "K-Tech_addons-AddIn-packed.xll") -Stream Zone.Identifier -ErrorAction SilentlyContinue
   Check ($null -ne $stream) "the Zone.Identifier stream is left in place" $o
 
   Write-Host "kaldir.bat: OPEN1 is ours -> delete OPEN1, move OPEN2 down"
-  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'; OPEN2 = '/R "C:\Other Dir\c.xll"' }
+  Reset-Options @{ OPEN = '/R "C:\Other\a.xll"'; OPEN1 = '/R "C:\Users\x\AppData\Local\XktExcelAddin\K-Tech_addons.xll"'; OPEN2 = '/R "C:\Other Dir\c.xll"' }
   $before = Snapshot
   $o = Run "kaldir.bat"
   Check ($o -match '(?m)^DRYRUN: reg delete "[^"]+" /v OPEN1 /f') "deletes OPEN1" $o
@@ -162,18 +199,18 @@ try {
   Reset-Options (Other-List 12)
   $o = Run "kur.bat"
   $w = @(Reg-Writes $o)
-  Check ($w.Count -eq 1 -and $w[0] -match '^DRYRUN: reg add "[^"]+" /v OPEN12 /t REG_SZ /d "/R \\"[^"]*\\XktAddin\.xll\\"" /f$') "registers in OPEN12" $o
+  Check ($w.Count -eq 1 -and $w[0] -match '^DRYRUN: reg add "[^"]+" /v OPEN12 /t REG_SZ /d "/R \\"[^"]*\\K-Tech_addons\.xll\\"" /f$') "registers in OPEN12" $o
 
   Write-Host "kur.bat: already in OPEN10 -> 'zaten kayitli', no write"
   $list = Other-List 12
-  $list["OPEN10"] = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'
+  $list["OPEN10"] = '/R "' + $installDir + '\K-Tech_addons.xll"'
   Reset-Options $list
   $o = Run "kur.bat"
   Check (($o -match ("zaten kay" + [char]0x0131 + "tl" + [char]0x0131 + ": OPEN10")) -and @(Reg-Writes $o).Count -eq 0) "finds OPEN10, writes nothing" $o
 
   Write-Host "kaldir.bat: 12 add-ins, ours at OPEN3, OPEN5 is REG_EXPAND_SZ -> OPEN4..OPEN11 move down, OPEN11 deleted"
   $list = Other-List 12
-  $list["OPEN3"] = '/R "C:\Users\x\AppData\Local\XktExcelAddin\XktAddin.xll"'
+  $list["OPEN3"] = '/R "C:\Users\x\AppData\Local\XktExcelAddin\K-Tech_addons.xll"'
   $list["OPEN5"] = '/R "%APPDATA%\Other\a5.xll"'
   Reset-Options $list @("OPEN5")
   $before = Snapshot

@@ -6,15 +6,15 @@ using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace XktAddin
+namespace KTechAddons
 {
     public static class Bridge
     {
         // Key attributes used when the server does not send its own list (same list as server.mjs, index.html and taskpane.js).
         public static readonly string[] DefaultKeyAttributes =
         {
-            "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UID",
-            "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code",
+            "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
+            "Test Company", "Montage Company",
         };
 
         // Rows of the sheet to read for a selection (1-based Excel row numbers).

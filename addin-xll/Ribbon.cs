@@ -1,10 +1,10 @@
-// Ribbon tab "Model": show/hide the viewer pane and set the server address.
+// Ribbon tab "Model": show/hide the viewer pane, set the server address, show the add-in version.
 using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ExcelDna.Integration.CustomUI;
 
-namespace XktAddin
+namespace KTechAddons
 {
     [ComVisible(true)]
     public class Ribbon : ExcelRibbon
@@ -18,6 +18,7 @@ namespace XktAddin
         <group id=""grpViewer"" label=""Model Görüntüleyici"">
           <button id=""btnShow"" label=""Modelde göster"" size=""large"" imageMso=""ZoomToSelection"" onAction=""OnShow"" />
           <button id=""btnServer"" label=""Sunucu adresi…"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnServer"" />
+          <button id=""btnAbout"" label=""Sürüm"" size=""large"" imageMso=""Info"" onAction=""OnAbout"" />
         </group>
       </tab>
     </tabs>
@@ -28,6 +29,12 @@ namespace XktAddin
         public void OnShow(IRibbonControl c)
         {
             AddIn.PaneHost.Toggle();
+        }
+
+        public void OnAbout(IRibbonControl c)
+        {
+            MessageBox.Show("K-Tech_addons " + AddIn.Version + "\nSunucu: " + (Settings.ServerUrl ?? "(girilmemiş)"),
+                "K-Tech_addons", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         public void OnServer(IRibbonControl c)

@@ -1,8 +1,8 @@
 @echo off
 rem Removes the XKT Excel add-in (XLL) for the current user: deletes its entry from Excel's add-in list (the unbroken
 rem run OPEN, OPEN1, OPEN2 ...), moves every later entry down one place with its type so the run has no gap (Excel
-rem stops reading at the first missing OPENn), and deletes %LOCALAPPDATA%\XktExcelAddin.  The server address
-rem (HKCU\Software\Xkt\ExcelAddin) is kept.
+rem stops reading at the first missing OPENn), and deletes %LOCALAPPDATA%\K-Tech_addons (and an older
+rem %LOCALAPPDATA%\XktExcelAddin).  The server address (HKCU\Software\K-Tech_addons) is kept.
 rem For tests: XKT_OPTIONS_KEY, XKT_INSTALL_DIR, XKT_DRYRUN=1 (every write is printed as "DRYRUN: <command>").
 setlocal
 for /f "tokens=2 delims=:" %%C in ('chcp') do set "OLDCP=%%C"
@@ -12,7 +12,9 @@ set "MAXN=200"
 set "KEY=%XKT_OPTIONS_KEY%"
 if not defined KEY set "KEY=HKCU\Software\Microsoft\Office\16.0\Excel\Options"
 set "DEST=%XKT_INSTALL_DIR%"
-if not defined DEST set "DEST=%LOCALAPPDATA%\XktExcelAddin"
+if not defined DEST set "DEST=%LOCALAPPDATA%\K-Tech_addons"
+set "OLDDEST=%XKT_OLD_INSTALL_DIR%"
+if not defined OLDDEST set "OLDDEST=%LOCALAPPDATA%\XktExcelAddin"
 set "DO=" & set "QUIET=>nul"
 if "%XKT_DRYRUN%"=="1" (set "DO=echo DRYRUN:" & set "QUIET=")
 
@@ -31,7 +33,7 @@ if %I% GTR %MAXN% goto :found
 call :name %I%
 reg query "%KEY%" /v %N% >nul 2>&1
 if errorlevel 1 goto :found
-reg query "%KEY%" /v %N% 2>nul | findstr /i "XktExcelAddin" >nul
+reg query "%KEY%" /v %N% 2>nul | findstr /i /c:"XktExcelAddin" /c:"K-Tech_addons" >nul
 if not errorlevel 1 (set "MATCH=%I%" & goto :found)
 set /a I+=1
 goto :find
@@ -66,6 +68,10 @@ rem      the rest of that line still runs, and cmd never has to read this file a
 :folder
 cd /d "%TEMP%"
 echo Sunucu adresi ayarı korundu.
+if exist "%OLDDEST%\" (
+  %DO% rmdir /s /q "%OLDDEST%"
+  echo Eski kurulum klasörü silindi: "%OLDDEST%"
+)
 if "%XKT_DRYRUN%"=="1" (
   echo DRYRUN: rmdir /s /q "%DEST%"
   goto :done

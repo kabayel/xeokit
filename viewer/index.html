@@ -60,6 +60,11 @@
                 display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; background: rgba(24,26,38,.96); color: #fff;
                 padding: 6px 10px; border-radius: 4px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
   #confirmBar[hidden] { display: none; }
+  #updateBar { position: absolute; left: 50%; transform: translateX(-50%); top: 8px; z-index: 30; box-sizing: border-box; max-width: calc(100% - 16px);
+               display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; background: rgba(24,26,38,.96); color: #fff;
+               padding: 6px 10px; border-radius: 4px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  #updateBar[hidden] { display: none; }
+  #updateBar a { color: #8fc7ee; }
   #mode { position: absolute; left: 50%; transform: translateX(-50%); bottom: 58px; z-index: 10; background: rgba(24,26,38,.9); color: #fff;
           padding: 4px 10px; border-radius: 4px; font-size: 12px; }
   #mode[hidden] { display: none; }
@@ -217,6 +222,7 @@
   <div class="body"><input type="text" id="propsFilter" placeholder="Süz..." autocomplete="off"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
 </div>
 <div id="mode" hidden></div>
+<div id="updateBar" hidden><span id="updateText"></span><a id="updateLink" href="addin/K-Tech_addons.zip" download>İndir</a><button id="updateClose" title="Kapat">×</button></div>
 <div id="confirmBar" hidden><span id="confirmText"></span><button id="confirmYes">Yükle</button><button id="confirmNo">Vazgeç</button></div>
 <div id="bar" class="box">
   <button id="btnLeft" class="on" data-icon="panelLeft" title="Sol panel: dosyalar, model ağacı, arama"></button>
@@ -349,6 +355,7 @@
   </div>
 </div>
 <script type="module">
+import { isNewerVersion } from "./lib/addin-version.mjs";                                // Excel add-in: is the server's package newer?
 import { fetchXkt } from "./lib/xkt-fetch.mjs";                                          // resumable model download
 import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
 import { ADDIN_ID, matchObjectsToRows } from "./addin/addin-logic.mjs";
@@ -1279,7 +1286,7 @@ function openXlsDialog(ids) {
 // (postMessage / "message" events carrying JSON objects) instead of the parent window; see `webview` below.
 // ?addin=1&stub=1 takes the file lookup from window.__findStub(rows) (test/addin-harness.html; no server there).
 const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
-  "UID", "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+  "UniqueNumbers", "Test Company", "Montage Company"];
 let webview = null;                    // window.chrome.webview, read right before "ready" (a host may install it late)
 function addinPost(msg) {
   const host = webview || (window.chrome && window.chrome.webview);   // a status sent before "ready" reaches WebView2 too
@@ -1339,6 +1346,17 @@ async function showRows(rows) {
 }
 const ADDIN_CONFIRM_BYTES = 50 * 1024 * 1024;   // an Excel selection that needs more than this to load asks first
 let confirmPending = null;                      // resolver of the open question, if any
+// Inside the Excel add-in (?v=<its version>): when the server offers a newer package, say so once with the download link.
+async function checkAddinUpdate(current) {
+  try {
+    const r = await fetch("addin/version.txt", { cache: "no-store" });
+    const latest = r.ok ? (await r.text()).trim() : "";
+    if (!isNewerVersion(latest, current)) return;
+    $("updateText").textContent = tx("Eklentinin yeni sürümü var: {latest} (sizdeki: {current}).", { latest, current });
+    $("updateClose").onclick = () => { $("updateBar").hidden = true; };
+    $("updateBar").hidden = false;
+  } catch { /* no package on this server: nothing to offer */ }
+}
 function askLoad(n, bytes) {
   if (confirmPending) confirmPending(false);    // a newer question replaces the open one
   $("confirmText").textContent = tx("{n} dosya yüklenecek (~{mb} MB)", { n, mb: Math.round(bytes / 1048576) });
@@ -2249,7 +2267,7 @@ function templateButtons() {
       : `disabled title="${escA(tx("Katalog yolu ayarlı değil (sunucu ayarı addin.store)"))}"`}>${tx("Şablon (katalog)")}</button>
     <button id="updTplCentral" title="${escA(tx("Eklenti Microsoft 365 yönetim merkezinden dağıtılmış olmalı; bölme dosyayla kendiliğinden açılır"))}">${tx("Şablon (merkezi)")}</button>
     <button id="updTplSideload" title="${escA(tx("Excel eklentisi yan yüklenmiş olmalı; şablon sunucu adresini taşır"))}">${tx("Şablon (yan yükleme)")}</button>
-    ${settingsApi ? `<a id="updXllZip" href="addin/xkt-excel-eklentisi.zip" download title="${escA(tx("Manifestsiz Excel eklentisi: ZIP'i açıp kur.bat çalıştırın"))}">${tx("Excel eklentisini indir (ZIP)")}</a>` : ""}`;
+    ${settingsApi ? `<a id="updXllZip" href="addin/K-Tech_addons.zip" download title="${escA(tx("Manifestsiz Excel eklentisi: ZIP'i açıp kur.bat çalıştırın"))}">${tx("Excel eklentisini indir (ZIP)")}</a>` : ""}`;
 }
 async function downloadTemplate(mode) {
   const d = updDraft;
@@ -2715,6 +2733,7 @@ if (addinMode) {
   webview = window.chrome && window.chrome.webview || null;
   if (webview) webview.addEventListener("message", (e) => onAddinMessage(e.data));
   addinPost({ type: "ready", keyAttributes: addinKeyAttributes() });
+  if (q.get("v")) checkAddinUpdate(q.get("v"));
 }
 window.__xkt = { viewer, sessionColors, palette: () => palette, background: () => background, updates: () => updates, attributesOf, readTableFile, loader, models, sections, distances, angles, setSelection, setMode, picked3d, buildTree };
 </script>

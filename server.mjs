@@ -83,6 +83,7 @@ let xlsxWrite = null, ADDIN_ID = null;
 }
 const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
 const xktFetchFile = path.join(pageDir, "lib", "xkt-fetch.mjs");
+const addinVersionFile = path.join(pageDir, "lib", "addin-version.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
@@ -609,7 +610,7 @@ const readSaved = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 
 // ---------------------------------------------------------------------------------------- attribute index
 // Which model files contain a given attribute value (db/xkt-index.mjs); kept fresh with every scan of the folder.
 const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
-  "UID", "External UCI", "Name", "Name or Tag", "LINE NO", "Weld Number", "Item Code"];
+  "UniqueNumbers", "Test Company", "Montage Company"];
 const indexFile = path.resolve(args.index || path.join(modelsDir, "attribute-index.json"));
 const keyAttributes = () => { const k = readSaved().keyAttributes; return Array.isArray(k) && k.length ? k : DEFAULT_KEY_ATTRIBUTES; };
 let attrIndex = loadIndex(indexFile);
@@ -920,7 +921,9 @@ const ADDIN_FILES = {
 };
 // Downloads, kept in viewer/addin/dist: the manifest-free (XLL) add-in that addin-xll/build.bat packs.
 const ADDIN_DOWNLOADS = {
-  "xkt-excel-eklentisi.zip": { file: path.join("dist", "xkt-excel-eklentisi.zip"), type: "application/zip" },
+  "K-Tech_addons.zip": { file: path.join("dist", "K-Tech_addons.zip"), type: "application/zip" },
+  // The version of that package, one line like "1.1.0": the viewer inside the add-in compares it with its own (inline, no download).
+  "version.txt": { file: path.join("dist", "version.txt"), type: "text/plain; charset=utf-8", inline: true },
 };
 const xmlEscape = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 function serveAddin(req, res, route) {
@@ -933,9 +936,9 @@ function serveAddin(req, res, route) {
     return true;
   }
   if (Object.hasOwn(ADDIN_DOWNLOADS, name)) {
-    const { file, type } = ADDIN_DOWNLOADS[name], full = path.join(pageDir, "addin", file);
+    const { file, type, inline } = ADDIN_DOWNLOADS[name], full = path.join(pageDir, "addin", file);
     if (!fs.existsSync(full)) { sendJson(res, 404, { error: "paket yok" }); return true; }
-    sendFile(req, res, full, type, { "Content-Disposition": `attachment; filename="${name}"` });
+    sendFile(req, res, full, type, inline ? { "Cache-Control": "no-store" } : { "Content-Disposition": `attachment; filename="${name}"` });
     return true;
   }
   if (!Object.hasOwn(ADDIN_FILES, name)) return false;
@@ -1041,6 +1044,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(req, res, sdkFile, "application/javascript; charset=utf-8");
     if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
     if (route === "/lib/xkt-fetch.mjs") return sendFile(req, res, xktFetchFile, "application/javascript; charset=utf-8");
+    if (route === "/lib/addin-version.mjs") return sendFile(req, res, addinVersionFile, "application/javascript; charset=utf-8");
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
     if (route === "/api/index/status") return sendJson(res, 200, indexStatus());
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }

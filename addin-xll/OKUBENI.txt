@@ -25,11 +25,11 @@ Kurulum
 5. Excel'i açın; "Model" sekmesi görünür.
 
 kur.bat şunları yapar, başka bir şey yapmaz:
-- Dosyaları %LOCALAPPDATA%\XktExcelAddin klasörüne kopyalar
-  (örnek: C:\Users\<kullanıcı>\AppData\Local\XktExcelAddin).
-- Office'in bit sayısına uyan eklentiyi (XktAddin.xll veya XktAddin64.xll) Excel'in eklenti
+- Dosyaları %LOCALAPPDATA%\K-Tech_addons klasörüne kopyalar
+  (örnek: C:\Users\<kullanıcı>\AppData\Local\K-Tech_addons).
+- Office'in bit sayısına uyan eklentiyi (K-Tech_addons.xll veya K-Tech_addons64.xll) Excel'in eklenti
   listesine ekler (HKCU\Software\Microsoft\Office\16.0\Excel\Options, ilk boş OPEN değeri).
-- Adres verildiyse onu HKCU\Software\Xkt\ExcelAddin\ServerUrl olarak saklar.
+- Adres verildiyse onu HKCU\Software\K-Tech_addons\ServerUrl olarak saklar.
 Hiçbir güvenlik ayarını değiştirmez: dosyaların engelini kaldırmaz, Güven Merkezi'ne dokunmaz.
 Bu iki adımı gerekirse aşağıdaki gibi siz yaparsınız.
 
@@ -38,24 +38,24 @@ Bu iki adımı gerekirse aşağıdaki gibi siz yaparsınız.
 Dosyalar internetten indirilmiş olarak işaretliyse kur.bat bunu bildirir; Excel engelli bir eklentiyi
 yüklemez. Kurulum klasöründeki her iki XLL dosyası için:
     dosyaya sağ tıklayın > Özellikler > "Engellemeyi kaldır" kutusunu işaretleyin > Tamam
-        %LOCALAPPDATA%\XktExcelAddin\XktAddin.xll
-        %LOCALAPPDATA%\XktExcelAddin\XktAddin64.xll
+        %LOCALAPPDATA%\K-Tech_addons\K-Tech_addons.xll
+        %LOCALAPPDATA%\K-Tech_addons\K-Tech_addons64.xll
 (Ya da 2. adımı yapıp ZIP'i yeniden açın ve kur.bat'ı yeniden çalıştırın.)
 
 İmza bildirimi
 --------------
-Eklenti dijital olarak imzalı değildir. Excel'in güvenlik ayarlarına göre açılışta bir güvenlik
+İmzasız pakette eklenti dijital olarak imzalı değildir. Excel'in güvenlik ayarlarına göre açılışta bir güvenlik
 bildirimi çıkabilir ("Kullanılabilir dijital imza yok ... devre dışı bırakıldı"). Bu durumda
 "Bu eklentiyi yalnızca bu oturum için etkinleştir" seçeneğiyle eklenti açılır; bu seçim yalnız o
 oturum içindir. Bildirimin her açılışta çıkmaması için kurulum klasörünü Güvenilen Konum olarak ekleyin:
     Dosya > Seçenekler > Güven Merkezi > Güven Merkezi Ayarları > Güvenilen Konumlar >
-    Yeni konum ekle > %LOCALAPPDATA%\XktExcelAddin
-(Kutuya klasörün tam yolunu yazın, örnek: C:\Users\<kullanıcı>\AppData\Local\XktExcelAddin)
+    Yeni konum ekle > %LOCALAPPDATA%\K-Tech_addons
+(Kutuya klasörün tam yolunu yazın, örnek: C:\Users\<kullanıcı>\AppData\Local\K-Tech_addons)
 Kurumunuzda bu ayarı BT yönetiyorsa onlara danışın.
 
 Kaldırma
 --------
-Excel'i kapatıp %LOCALAPPDATA%\XktExcelAddin\kaldir.bat dosyasını çalıştırın (ya da ZIP'ten çıkan
+Excel'i kapatıp %LOCALAPPDATA%\K-Tech_addons\kaldir.bat dosyasını çalıştırın (ya da ZIP'ten çıkan
 klasördeki kaldir.bat). Excel açıkken kaldir.bat hiçbir şeyi değiştirmez. Eklenti listesindeki kayıt
 ve kurulum klasörü (günlük ve bölmedeki oturum dahil) silinir; sunucu adresi ayarı kalır.
 
@@ -65,4 +65,4 @@ Sorun olursa
 - "Sayfa yüklenemedi" yazarsa sunucuya ulaşılamıyordur: adresi Model > "Sunucu adresi…" ile denetleyin.
 - "Model" sekmesi yoksa: Dosya > Seçenekler > Eklentiler > Yönet: Excel Eklentileri > Git;
   "XKT Model Görüntüleyici" işaretli olmalıdır.
-- Eklentinin günlüğü: %LOCALAPPDATA%\XktExcelAddin\log.txt
+- Eklentinin günlüğü: %LOCALAPPDATA%\K-Tech_addons\log.txt
