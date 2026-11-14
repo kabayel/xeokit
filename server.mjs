@@ -27,7 +27,7 @@ import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
-import { planFile } from "./db/static-file.mjs";
+import { libFile, planFile } from "./db/static-file.mjs";
 import { createThrottle, clientAddress } from "./db/login-throttle.mjs";
 import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
@@ -81,9 +81,6 @@ let xlsxWrite = null, ADDIN_ID = null;
   ADDIN_ID = (await load(["addin", "addin-logic.mjs"]))?.ADDIN_ID ?? null;
   if (missing.length) console.warn(`Excel templates off (api/template.xlsx answers 503): cannot load ${missing.join(", ")} from ${pageDir}`);
 }
-const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
-const xktFetchFile = path.join(pageDir, "lib", "xkt-fetch.mjs");
-const addinVersionFile = path.join(pageDir, "lib", "addin-version.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
@@ -1041,10 +1038,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === "/api/updates") return sendJson(res, 200, { ...readUpdates(), scope: "all" });
     if (route === "/" || route === "/index.html") return sendFile(req, res, pageFile, "text/html; charset=utf-8");
-    if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(req, res, sdkFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/xkt-fetch.mjs") return sendFile(req, res, xktFetchFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/addin-version.mjs") return sendFile(req, res, addinVersionFile, "application/javascript; charset=utf-8");
+    if (route.startsWith("/lib/")) {
+      const f = libFile(pageDir, route);
+      return f ? sendFile(req, res, f, "application/javascript; charset=utf-8") : sendJson(res, 404, { error: "not found" });
+    }
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
     if (route === "/api/index/status") return sendJson(res, 200, indexStatus());
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }

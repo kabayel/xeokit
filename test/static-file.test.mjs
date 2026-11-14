@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { etagOf, planFile } from "../db/static-file.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { etagOf, libFile, planFile } from "../db/static-file.mjs";
 
 const stat = { size: 1000, mtimeMs: 1700000000000, mtime: new Date(1700000000000) };
 const ETAG = '"1000-1700000000000"';
@@ -115,5 +118,25 @@ test("zero-length file: plain GET is 200 with Content-Length 0, any range is 416
     assert.equal(r.status, 416, range);
     assert.equal(r.headers["Content-Range"], "bytes */0", range);
     assert.equal(r.body, false, range);
+  }
+});
+
+test("libFile: serves .mjs/.js inside lib by rule, nothing else", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "libfile-"));
+  try {
+    fs.mkdirSync(path.join(dir, "lib", "xeokit"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "lib", "sub.js"));
+    fs.writeFileSync(path.join(dir, "lib", "a.mjs"), "");
+    fs.writeFileSync(path.join(dir, "lib", "xeokit", "x.min.es.js"), "");
+    fs.writeFileSync(path.join(dir, "lib", "data.json"), "{}");
+    fs.writeFileSync(path.join(dir, "secret.mjs"), "");
+    assert.equal(libFile(dir, "/lib/a.mjs"), path.join(dir, "lib", "a.mjs"));
+    assert.equal(libFile(dir, "/lib/xeokit/x.min.es.js"), path.join(dir, "lib", "xeokit", "x.min.es.js"));
+    for (const r of ["/lib/data.json", "/lib/sub.js", "/lib/missing.mjs", "/lib/../secret.mjs",
+      "/lib/..\secret.mjs", "/lib//etc/x.js", "/lib/C:/x.js", "/libx/a.mjs"]) {
+      assert.equal(libFile(dir, r), null, r);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
