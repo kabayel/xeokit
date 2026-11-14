@@ -32,9 +32,11 @@ import { createThrottle, clientAddress } from "./db/login-throttle.mjs";
 import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-loadEnv(path.join(here, ".env"));                // no .env: the environment alone
-const mail = await import("./db/mail.mjs");     // after .env: it reads SMTP_* when loaded
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith("--") ? [a.slice(2), all[i + 1]] : null).filter(Boolean));
+// --env <file>: another settings file instead of .env next to this script (tests start the server with one of their own)
+const envFile = path.resolve(args.env || path.join(here, ".env"));
+loadEnv(envFile);                                // no .env: the environment alone
+const mail = await import("./db/mail.mjs");     // after .env: it reads SMTP_* when loaded
 const modelsDir = path.resolve(args.models || ".");
 // The port: --port, else the PORT environment variable (hosting panels such as Plesk / cPanel / iisnode start the
 // app with `npm start` and give it the port that way; iisnode gives a named pipe), else 3002.
@@ -84,7 +86,6 @@ let xlsxWrite = null, ADDIN_ID = null;
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
-const envFile = path.join(here, ".env");
 
 // ------------------------------------------------------------------------------------- users and shares
 // pool: the PostgreSQL connection pool when a database is configured.  Without one, and without --user, the server
@@ -1060,7 +1061,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.on("error", (e) => { console.error(`cannot listen on ${host}:${port}: ${e.code || e.message}`); process.exit(1); });
 const listening = () => {
-  const where = typeof port === "number" ? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}/` : `pipe ${port}`;
+  const where = typeof port === "number" ? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${server.address().port}/` : `pipe ${port}`;
   console.log(`XKT viewer: ${where}  (${lastTree.count} .xkt in ${modelsDir})` +
     (user ? "  [password protected]" : "") + (pool ? "  [database: login + sharing]" : "") +
     (dbConfigured() && !pool ? "  [database: connecting...]" : "") +
