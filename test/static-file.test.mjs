@@ -133,7 +133,7 @@ test("libFile: serves .mjs/.js inside lib by rule, nothing else", () => {
     assert.equal(libFile(dir, "/lib/a.mjs"), path.join(dir, "lib", "a.mjs"));
     assert.equal(libFile(dir, "/lib/xeokit/x.min.es.js"), path.join(dir, "lib", "xeokit", "x.min.es.js"));
     for (const r of ["/lib/data.json", "/lib/sub.js", "/lib/missing.mjs", "/lib/../secret.mjs",
-      "/lib/..\secret.mjs", "/lib//etc/x.js", "/lib/C:/x.js", "/libx/a.mjs"]) {
+      "/lib/..\\secret.mjs", "/lib//etc/x.js", "/lib/C:/x.js", "/libx/a.mjs"]) {
       assert.equal(libFile(dir, r), null, r);
     }
   } finally {
