@@ -21,7 +21,7 @@ export function libFile(pageDir, route) {
   }
 }
 
-export const etagOf =(stat) => `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+export const etagOf = (stat) => `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
 
 const seconds = (ms) => Math.floor(ms / 1000);
 
