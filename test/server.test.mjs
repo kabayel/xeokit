@@ -132,9 +132,16 @@ const ADMIN = { username: "admin1", password: "Parola123", email: "" };
 /** A fresh database and a server installed into it through POST /api/install. */
 async function installedServer() {
   const db = await createTestDatabase();
-  const s = await startServer({});
-  const r = await client(s.url).post("/api/install", { db: dbSettings(db), admin: ADMIN });
-  assert.equal(r.status, 200, JSON.stringify(r.json) + s.output());
+  let s;
+  try {
+    s = await startServer({});
+    const r = await client(s.url).post("/api/install", { db: dbSettings(db), admin: ADMIN });
+    assert.equal(r.status, 200, JSON.stringify(r.json) + s.output());
+  } catch (e) {
+    await s?.stop();
+    await db.drop();
+    throw e;
+  }
   return { db, s, stop: async () => { await s.stop(); await db.drop(); } };
 }
 
@@ -142,7 +149,7 @@ describe("database", { skip: noDb }, () => {
   describe("install wizard", () => {
     let db, s;
     before(async () => { db = await createTestDatabase(); s = await startServer({}); });
-    after(async () => { await s.stop(); await db.drop(); });
+    after(async () => { await s?.stop(); await db?.drop(); });
 
     test("POST /api/install sets the database up and writes the settings to the temp .env only", async () => {
       const repoEnv = path.join(root, ".env");
@@ -162,7 +169,7 @@ describe("database", { skip: noDb }, () => {
   describe("login throttle", () => {
     let t;
     before(async () => { t = await installedServer(); });
-    after(() => t.stop());
+    after(() => t?.stop());
 
     test("the sixth try after five wrong passwords answers 429 with Retry-After", async () => {
       const c = client(t.s.url);
@@ -176,7 +183,7 @@ describe("database", { skip: noDb }, () => {
   describe("login and sessions", () => {
     let t;
     before(async () => { t = await installedServer(); });
-    after(() => t.stop());
+    after(() => t?.stop());
 
     test("no session: the API says 401, the page redirects to /login", async () => {
       assert.equal((await fetch(t.s.url + "api/tree")).status, 401);
@@ -205,7 +212,7 @@ describe("database", { skip: noDb }, () => {
       admin = client(t.s.url);
       assert.equal((await admin.post("/api/login", { username: "admin1", password: "Parola123" })).status, 200);
     });
-    after(() => t.stop());
+    after(() => t?.stop());
 
     test("create a user, log in as them; a non-admin gets 403", async () => {
       const r = await admin.post("/api/admin/users", { username: "user2", isAdmin: false });
@@ -250,7 +257,7 @@ describe("database", { skip: noDb }, () => {
       c = client(t.s.url);
       assert.equal((await c.post("/api/login", { username: "admin1", password: "Parola123" })).status, 200);
     });
-    after(() => t.stop());
+    after(() => t?.stop());
 
     test("share, open, list and delete a view", async () => {
       const files = (await c.get("/api/tree")).json.items.map((i) => i.id);
