@@ -2,6 +2,7 @@
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer, basic } from "./helpers/server-process.mjs";
@@ -49,7 +50,16 @@ describe("no database", () => {
     });
 
     test("lib does not serve anything else", async () => {
-      assert.equal((await get("/lib/../server.mjs")).status, 404);
+      // fetch() would normalise ".." away before sending, so the raw paths go through node:http
+      const raw = (p) => new Promise((resolve, reject) => {
+        const u = new URL(s.url);
+        http.request({ host: u.hostname, port: u.port, path: p, headers: auth }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject).end();
+      });
+      assert.equal(await raw("/lib/../server.mjs"), 404);
+      assert.equal(await raw("/lib/..%5Cserver.mjs"), 404);
+      // the server's URL parser drops a literal "..", so these reach libFile with a real script (viewer/addin/taskpane.js) behind them
+      assert.equal(await raw("/lib/..%2Faddin%2Ftaskpane.js"), 404);
+      assert.equal(await raw("/lib/..%5Caddin%5Ctaskpane.js"), 404);
       assert.equal((await get("/lib/data.json")).status, 404);
     });
 
