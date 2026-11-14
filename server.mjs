@@ -485,9 +485,9 @@ async function resetPassword(req, res, id) {
   }
 }
 
-function logout(req, res) {
+async function logout(req, res) {
   const token = cookiesOf(req).xkt_session;
-  if (token) { sessions.delete(token); dbQuiet("delete from sessions where token = $1", [token]); }
+  if (token) { sessions.delete(token); await dbQuiet("delete from sessions where token = $1", [token]); }   // awaited: the cookie must be dead when the answer arrives
   setSessionCookie(req, res, "", 0);
   sendJson(res, 200, {});
 }
