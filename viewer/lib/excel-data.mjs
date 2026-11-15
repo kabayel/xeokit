@@ -20,7 +20,8 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 
 
 /** ctx = { post, status, tx, toLogin, canon, items, models, loadMany(list), fileItem(id), askLoad(n, bytes), confirmBytes,
  *  attributesOf(id), scene, reapplyColors(), setSelection(ids), showSelection(), refreshAfterLoad(), closeQuestion(),
- *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness) }. */
+ *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness), xrayOthersOff() }.
+ *  Returns { onMessage, features, busy, coloringXray(selectedSet), reapplyColoring() } (the last two: see below). */
 export function installExcelData(ctx) {
   const { post, status, tx, scene } = ctx;
 
@@ -126,15 +127,38 @@ export function installExcelData(ctx) {
   }
 
   // ---- E1: colouring and legend ------------------------------------------------------------------------------------
-  let coloring = null;                 // { colored: ids, xrayed: ids } of the colouring shown
+  // While a colouring is shown it owns the scene's x-ray: the page's showSelection() asks coloringXray() after its own
+  // reset, and a model load calls reapplyColoring() after the tree's group colours (E1 colours win).
+  let coloring = null;                 // { colorOf: Map(id -> hex), idsOf: Map(hex -> ids) } of the colouring shown
 
+  // ids in plain loops: a colour group can hold a whole site, too many for spread arguments
+  const presentOf = (ids) => { const out = []; for (const id of ids) if (scene.objects[id]) out.push(id); return out; };
+
+  function paintColoring() {
+    for (const [hex, ids] of coloring.idsOf) scene.setObjectsColorized(presentOf(ids), rgbOf(hex));
+  }
   function removeColoring() {
     if (!coloring) return;
-    const present = (ids) => ids.filter((id) => scene.objects[id]);
-    scene.setObjectsColorized(present(coloring.colored), null);   // the model's own colours, then the tree's group colours
-    ctx.reapplyColors();
-    scene.setObjectsXRayed(present(coloring.xrayed), false);
+    const ids = presentOf(coloring.colorOf.keys());
     coloring = null;
+    scene.setObjectsColorized(ids, null);              // the model's own colours, then the tree's group colours
+    ctx.reapplyColors();
+  }
+  /** Called by showSelection after it has cleared the x-ray: x-rays the loaded components no row coloured, except the
+   *  selected ones.  False when no colouring is shown. */
+  function coloringXray(selected) {
+    if (!coloring) return false;
+    const ids = [];
+    for (const id of scene.objectIds) if (!coloring.colorOf.has(id) && !(selected && selected.has(id))) ids.push(id);
+    scene.setObjectsXRayed(ids, true);
+    return true;
+  }
+  /** After a model load (the page has re-applied the tree's group colours): the colouring's colours again.  True when
+   *  a colouring is shown, so the page re-applies the x-ray through showSelection. */
+  function reapplyColoring() {
+    if (!coloring) return false;
+    paintColoring();
+    return true;
   }
 
   function showLegend(lines) {
@@ -193,16 +217,12 @@ export function installExcelData(ctx) {
       if (!idsOf.has(hex)) idsOf.set(hex, []);
       idsOf.get(hex).push(id);
     }
-    const colored = [];
-    for (const [hex, ids] of idsOf) {
-      scene.setObjectsColorized(ids, rgbOf(hex));
-      scene.setObjectsXRayed(ids, false);
-      colored.push(...ids);
-    }
+    coloring = { colorOf, idsOf };                       // set first: uncolor can always take back what was painted
+    paintColoring();
     // components matched by no row go transparent, so white ones still stand out against the background
-    const xrayed = scene.objectIds.filter((id) => !colorOf.has(id));
-    scene.setObjectsXRayed(xrayed, true);
-    coloring = { colored, xrayed };
+    ctx.showSelection();
+    let colored = 0;
+    for (const ids of idsOf.values()) colored += ids.length;
     const groups = [...byColor.values()].map((g) => ({ color: g.sent, rows: g.rows.length, objects: (idsOf.get(g.color) || []).length }));
     showLegend([...byColor.values()].map((g, i) => {
       const labels = [...g.labels];
@@ -211,14 +231,14 @@ export function installExcelData(ctx) {
     }));
     const unmatched = found.unmatchedRows.length;
     post({ type: "colorized", groups, unmatchedRows: unmatched });
-    status(tx("{n} bileşen renklendirildi, {m} satır modelde bulunamadı", { n: colored.length, m: unmatched }));
+    status(tx("{n} bileşen renklendirildi, {m} satır modelde bulunamadı", { n: colored, m: unmatched }));
   }
 
   function uncolor() {
     if (active && active.type === "colorize") cancelActive();   // a colouring still loading is not applied either
     const had = !!coloring;
     removeColoring();
-    ctx.showSelection();                                // x-ray of the selection ("x-ray the others") as it was
+    ctx.showSelection();                                // x-ray off, or the selection's "x-ray the others" as it was
     hideLegend();
     if (had) status(tx("Renkler kaldırıldı."));
   }
@@ -233,11 +253,11 @@ export function installExcelData(ctx) {
       case "colorize": startData("colorize", (job) => colorize(data, job)); return true;
       case "fetch": case "check": startData(data.type, notYet(data.type)); return true;
       case "uncolor": uncolor(); return true;
-      case "clear": ctx.setSelection([]); return true;
+      case "clear": ctx.xrayOthersOff(); ctx.setSelection([]); return true;   // no selection: nothing to x-ray around
       case "update-progress": onUpdateProgress(data); return true;
       default: return false;
     }
   }
 
-  return { onMessage, features: FEATURES, busy };
+  return { onMessage, features: FEATURES, busy, coloringXray, reapplyColoring };
 }

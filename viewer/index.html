@@ -506,13 +506,18 @@ function fit(aabb) {
 // ------------------------------------------------------------------------------------------ selection
 const picked3d = new Set();          // selected entity ids
 let xrayOthers = false;
+let excelData = null;                // Excel data requests (lib/excel-data.mjs), set in add-in mode once the page is ready
 
 /** How the selection looks: normally yellow; with "x-ray the others" on, the selected components are not painted
- *  yellow but come out of the transparency with their own colours while the rest stay transparent. */
+ *  yellow but come out of the transparency with their own colours while the rest stay transparent.  While an Excel
+ *  colouring is shown (E1) it owns the x-ray: the components no row coloured are transparent, the coloured and the
+ *  selected ones are not (so "x-ray the others" adds nothing to it). */
 function showSelection() {
   scene.setObjectsSelected(scene.selectedObjectIds, false);
   scene.setObjectsXRayed(scene.xrayedObjectIds, false);
-  if (xrayOthers) {
+  const colouring = !!excelData && excelData.coloringXray(picked3d);
+  if (xrayOthers && colouring) { /* the colouring's x-ray already leaves the selection out */ }
+  else if (xrayOthers) {
     scene.setObjectsXRayed(scene.objectIds, true);
     scene.setObjectsXRayed([...picked3d], false);
   } else scene.setObjectsSelected([...picked3d], true);
@@ -1342,7 +1347,6 @@ function addinPicked() {
 // A data request of the Excel add-in (lib/excel-data.mjs: colorize, fetch, check) goes first: a show waits for its load
 // (excelData.busy()) and never closes its question; the data request waits for the show load in flight (showLoad).
 let showSeq = 0, showRunning = false, showQueued = null, showLoad = null;
-let excelData = null;                           // installExcelData(...) in add-in mode, set once the page is ready
 async function showRows(rows) {
   showQueued = rows;
   showSeq++;
@@ -2398,7 +2402,12 @@ function loadModel(id, src, name) {
   return new Promise((resolve) => {
     const model = loader.load({ id, src, edges: edgesOn, saoEnabled: false, globalizeObjectIds: true });
     models.set(id, model);
-    model.on("loaded", () => { reapplyColors(); if (xrayOthers) showSelection(); resolve(true); });
+    model.on("loaded", () => {
+      reapplyColors();
+      const colouring = !!excelData && excelData.reapplyColoring();   // an Excel colouring wins over the tree's colours
+      if (xrayOthers || colouring) showSelection();
+      resolve(true);
+    });
     model.on("error", (msg) => { models.delete(id); status(tx("Yüklenemedi: ") + msg); resolve(false); });
   });
 }
@@ -2753,7 +2762,7 @@ if (addinMode) {
   if (webview) webview.addEventListener("message", (e) => onAddinMessage(e.data));
   excelData = installExcelData({
     post: addinPost, status, tx, toLogin, canon, items, models, fileItem, attributesOf, scene, reapplyColors, setSelection,
-    showSelection, confirmBytes: ADDIN_CONFIRM_BYTES,
+    showSelection, confirmBytes: ADDIN_CONFIRM_BYTES, xrayOthersOff: () => { xrayOthers = false; },
     loadMany: (list) => { for (const it of list) picked.add(it.id); refreshChecks(); return loadMany(list); },   // ticked in the tree, as show does
     askLoad: (n, bytes) => askLoad(n, bytes, "data"),
     closeQuestion: () => { if (confirmPending) confirmPending(false); },
