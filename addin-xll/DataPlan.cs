@@ -153,7 +153,10 @@ namespace KTechAddons
         // Rows of a used range's values (values[0] is the header, on sheet row usedRow) with at least one key value: the
         // sheet row and its key cells as RowsFromRange gives them.  A repeat of the header row is skipped.  `columns`
         // (0-based header indexes, null = all) limits the key columns to those headers, as SelectedKeyColumns gives them.
-        public static List<KeyedRow> KeyedRows(object[][] values, int usedRow, IList<string> keyAttributes, ICollection<int> columns = null)
+        // `readColumns` (null = whole rows) are the columns SparseValues read: a row is then a header repeat when its cells
+        // in those columns equal the header's, and a row that was not read (null) is skipped.
+        public static List<KeyedRow> KeyedRows(object[][] values, int usedRow, IList<string> keyAttributes, ICollection<int> columns = null,
+            ICollection<int> readColumns = null)
         {
             var output = new List<KeyedRow>();
             if (values == null || values.Length == 0) return output;
@@ -161,10 +164,12 @@ namespace KTechAddons
             var cols = Bridge.KeyColumns(Only(header, columns), keyAttributes);
             if (cols.Count == 0) return output;
             var headerText = header.Select(Bridge.Text).ToArray();
+            var compared = readColumns == null ? null : readColumns.Where(c => c >= 0 && c < headerText.Length).Distinct().ToArray();
             for (int i = 1; i < values.Length; i++)
             {
+                if (compared != null && values[i] == null) continue;
                 var row = values[i] ?? new object[0];
-                if (Bridge.IsHeaderRow(row, headerText)) continue;
+                if (compared == null ? Bridge.IsHeaderRow(row, headerText) : SameAsHeader(row, headerText, compared)) continue;
                 Dictionary<string, string> keys = null;
                 foreach (var col in cols)
                 {
@@ -185,6 +190,93 @@ namespace KTechAddons
             var kept = new object[header.Length];
             foreach (var i in columns) if (i >= 0 && i < header.Length) kept[i] = header[i];
             return kept;
+        }
+
+        // A row read in only some columns repeats the header when its cells in those columns read as the header's.
+        static bool SameAsHeader(object[] row, string[] headerText, int[] columns)
+        {
+            if (columns.Length == 0) return false;
+            foreach (var c in columns)
+                if (Bridge.Text(c < row.Length ? row[c] : null) != headerText[c]) return false;
+            return true;
+        }
+
+        // ---- reading part of a sheet (1.2.3: Seçilenleri / Tümünü renklendir and Modelden getir on any sheet size) ----------
+
+        // Sheet rows as blocks to read: runs of consecutive rows (RowRuns), and runs at most maxGap rows apart joined into one
+        // block (the rows between are read too), so a scattered selection takes one read per block rather than one per run
+        // and never reads more than the span of its rows.  Ascending, repeats count once.
+        public static List<RowSpan> ReadBlocks(IEnumerable<int> rows, int maxGap)
+        {
+            var blocks = new List<RowSpan>();
+            foreach (var run in RowRuns(rows ?? new int[0]))
+            {
+                if (blocks.Count > 0)
+                {
+                    var last = blocks[blocks.Count - 1];
+                    long gap = (long)run.First - ((long)last.First + last.Count);
+                    if (gap <= Math.Max(0, maxGap))
+                    {
+                        last.Count = run.First + run.Count - last.First;
+                        blocks[blocks.Count - 1] = last;
+                        continue;
+                    }
+                }
+                blocks.Add(run);
+            }
+            return blocks;
+        }
+
+        // Part of a used range's values, laid out as the whole range would be: values[0] is `header` (sheet row usedRow) and
+        // values[r - usedRow] sheet row r.  Only the rows of `rowBlocks` below the header are read, and in them only the
+        // columns of `columnRuns` (0-based header indexes as (first, count), cut to the header); every other row is null, and
+        // a row read holds its cells up to the last column read (the others null).  The array ends at the last row read.
+        // read(sheet row, rows, first column index, columns) answers rows x columns cells: one call per block and column run.
+        // KeyedRows (with readColumns), ColorRows and PlanWrite take the result like the whole range's values.
+        public static object[][] SparseValues(object[] header, int usedRow, IList<RowSpan> rowBlocks, IList<RowSpan> columnRuns,
+            Func<int, int, int, int, object[][]> read)
+        {
+            var h = header ?? new object[0];
+            var rowParts = new List<RowSpan>();
+            foreach (var b in rowBlocks ?? new RowSpan[0])
+            {
+                long from = Math.Max((long)b.First, (long)usedRow + 1), to = (long)b.First + b.Count - 1;
+                if (to >= from) rowParts.Add(new RowSpan { First = (int)from, Count = (int)(to - from + 1) });
+            }
+            var colParts = new List<RowSpan>();
+            foreach (var c in columnRuns ?? new RowSpan[0])
+            {
+                long from = Math.Max((long)c.First, 0), to = Math.Min((long)c.First + c.Count - 1, h.Length - 1L);
+                if (to >= from) colParts.Add(new RowSpan { First = (int)from, Count = (int)(to - from + 1) });
+            }
+            if (colParts.Count == 0) rowParts.Clear();
+            long end = rowParts.Count == 0 ? usedRow : rowParts.Max(p => (long)p.First + p.Count - 1);
+            var values = new object[end - usedRow + 1][];
+            values[0] = h;
+            int width = colParts.Count == 0 ? 0 : colParts.Max(p => p.First + p.Count);
+            foreach (var rows in rowParts)
+                foreach (var cols in colParts)
+                {
+                    var cells = read(rows.First, rows.Count, cols.First, cols.Count) ?? new object[0][];
+                    for (int i = 0; i < rows.Count && i < cells.Length; i++)
+                    {
+                        int index = rows.First + i - usedRow;
+                        var line = values[index] ?? (values[index] = new object[width]);
+                        var got = cells[i] ?? new object[0];
+                        for (int j = 0; j < cols.Count && j < got.Length; j++) line[cols.First + j] = got[j];
+                    }
+                }
+            return values;
+        }
+
+        // The sent-row limit of Seçilenleri / Tümünü renklendir and Modelden getir: null when `rows` rows may go to the page,
+        // else the status.  `selection`: the rows come from the selection (Seçilenleri, Modelden getir), else from the whole
+        // sheet (Tümünü), which a filter narrows.
+        public static string SentRowsLimit(int rows, int max, bool selection)
+        {
+            if (rows <= max) return null;
+            return "Gönderilecek satır çok fazla (" + rows.ToString(CultureInfo.InvariantCulture) + "); en çok "
+                + max.ToString(CultureInfo.InvariantCulture) + " — " + (selection ? "seçimi" : "filtreyle") + " daraltın.";
         }
 
         // ---- Seçilenleri renklendir / Tümünü renklendir --------------------------------------------------------------------
@@ -279,8 +371,8 @@ namespace KTechAddons
             return rows;
         }
 
-        // Status when no row is left to colour.  anyKeyed: some row of the sheet has a value in the criterion keys, but every
-        // such row is hidden by the filter or (Seçilenleri) outside the selection.
+        // Status when no row is left to colour.  anyKeyed: some row that may be coloured (Seçilenleri: a selected row, Tümünü:
+        // a row of the sheet) has a value in the criterion keys, but every such row is hidden by the filter.
         public static string NoColorRowsStatus(bool selectedOnly, bool anyKeyed, IList<string> keys)
         {
             var k = string.Join(", ", keys ?? new string[0]);
@@ -451,19 +543,15 @@ namespace KTechAddons
             IList<FetchedRow> rows)
         {
             var plan = new WritePlan();
-            var keys = new HashSet<string>(keyAttributes.Select(Bridge.Canon));
             var header = used.Length > 0 ? used[0] : new object[0];
             int width = used.Length == 0 ? 0 : used.Max(r => r == null ? 0 : r.Length);
             int nextNew = width;
-            var done = new HashSet<string>();
+            var columns = AttributeColumns(header, keyAttributes, attrNames);
             for (int a = 0; a < attrNames.Count; a++)
             {
+                int col;
+                if (!columns.TryGetValue(a, out col)) continue;
                 var name = attrNames[a];
-                var canon = Bridge.Canon(name);
-                if (canon.Length == 0 || keys.Contains(canon) || !done.Add(canon)) continue;
-                int col = -1;
-                for (int c = 0; c < header.Length; c++)
-                    if (Bridge.Canon(header[c]) == canon) { col = c; break; }
                 var cw = new ColumnWrite { Column = col >= 0 ? col : nextNew, Header = name, IsNew = col < 0 };
                 foreach (var fr in rows)
                 {
@@ -485,6 +573,31 @@ namespace KTechAddons
             }
             return plan;
         }
+
+        // The attributes PlanWrite considers (index in attrNames -> the first header column with the same canon form, -1 for
+        // a new column): not empty, not a key attribute, the first of canon-equal names.
+        static Dictionary<int, int> AttributeColumns(object[] header, IList<string> keyAttributes, IList<string> attrNames)
+        {
+            var keys = new HashSet<string>((keyAttributes ?? new string[0]).Select(Bridge.Canon));
+            var h = header ?? new object[0];
+            var columns = new Dictionary<int, int>();
+            var done = new HashSet<string>();
+            for (int a = 0; a < (attrNames ?? new string[0]).Count; a++)
+            {
+                var canon = Bridge.Canon(attrNames[a]);
+                if (canon.Length == 0 || keys.Contains(canon) || !done.Add(canon)) continue;
+                int col = -1;
+                for (int c = 0; c < h.Length; c++)
+                    if (Bridge.Canon(h[c]) == canon) { col = c; break; }
+                columns[a] = col;
+            }
+            return columns;
+        }
+
+        // The existing columns (0-based header indexes, ascending) PlanWrite may write into: the cells to read of the
+        // answered rows, so the plan needs the header and those cells only, not the whole used range.
+        public static List<int> WriteColumns(object[] header, IList<string> keyAttributes, IList<string> attrNames) =>
+            AttributeColumns(header, keyAttributes, attrNames).Values.Where(c => c >= 0).Distinct().OrderBy(c => c).ToList();
 
         static bool IsBlank(object v) => v == null || (v is string && string.IsNullOrWhiteSpace((string)v));
 
