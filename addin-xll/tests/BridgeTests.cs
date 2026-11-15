@@ -444,6 +444,68 @@ namespace KTechAddons.Tests
                 && checkedAnswer.Rows[0].Missing[0].Key == "ISOKEY-Unique" && checkedAnswer.Rows[0].Missing[0].Value == "12-ABC-003"
                 && checkedAnswer.Rows[0].Missing[1].Value == "7");
             Check("ParseChecked: nothing unmatched", DataPlan.ParseChecked(J("type", "checked", "total", 3, "rows", A())).Rows.Count == 0);
+
+            RunFormulaGuard();
+        }
+
+        // GuardFormulas (ruling R9), the Text-format rule (R10) and the cell readers they rely on.
+        static void RunFormulaGuard()
+        {
+            // PlanWrite marks the cells that are filled now
+            var used = new[] { R("UID", "WEIGHT"), R("u1", 5.0), R("u2", ""), R("u3", "") };
+            var plan = DataPlan.PlanWrite(used, 1, Keys, new[] { "WEIGHT", "Yeni" },
+                new[] { F(2, 6.0, "a"), F(3, 7.0, null), F(4, 8.0, null), F(5, 9.0, null) });
+            var weight = Col(plan, "WEIGHT");
+            Check("PlanWrite: Filled follows the cached value", weight.Cells.Count == 4 && weight.Cells[0].Filled
+                && !weight.Cells[1].Filled && !weight.Cells[2].Filled && !weight.Cells[3].Filled && plan.Overwrites == 1);
+
+            // row 3 holds =IFERROR(...,"") (reads as ""), row 4 holds #N/A without a formula; column 2 is the new one
+            var states = new Dictionary<long, CellState> {
+                { 3, new CellState { Formula = true } },
+                { 4, new CellState { Error = true } } };
+            Func<int, int, CellState> state = (column, row) =>
+            {
+                CellState st;
+                return column == 1 && states.TryGetValue(row, out st) ? st : default(CellState);
+            };
+            var guarded = DataPlan.GuardFormulas(plan, state);
+            var gw = Col(guarded, "WEIGHT");
+            Check("GuardFormulas: the formula cell is left out and counted", guarded.FormulaSkipped == 1
+                && gw.Cells.Count == 3 && gw.Cells.All(c => c.Row != 3));
+            Check("GuardFormulas: an error cell is filled, so an overwrite", gw.Cells.Single(c => c.Row == 4).Filled
+                && guarded.Overwrites == 2 && guarded.Cells == 4);
+            Check("GuardFormulas: other columns unchanged", Col(guarded, "Yeni") != null && Col(guarded, "Yeni").IsNew
+                && Col(guarded, "Yeni").Cells.Count == 1 && Col(guarded, "Yeni").Column == 2);
+            var formulaColumn = DataPlan.GuardFormulas(plan, (column, row) => new CellState { Formula = column == 1 });
+            Check("GuardFormulas: a column of formulas is dropped", formulaColumn.Columns.Count == 1
+                && formulaColumn.Columns[0].Header == "Yeni" && formulaColumn.FormulaSkipped == 4 && formulaColumn.Cells == 1
+                && formulaColumn.Overwrites == 0);
+            var all = DataPlan.GuardFormulas(plan, (column, row) => new CellState { Formula = true });
+            Check("GuardFormulas: nothing left", all.Cells == 0 && all.Columns.Count == 0 && all.FormulaSkipped == 5);
+            Check("GuardFormulas: no formulas, no change", DataPlan.GuardFormulas(plan, (c, r) => default(CellState)).Cells == plan.Cells
+                && DataPlan.GuardFormulas(plan, (c, r) => default(CellState)).Overwrites == plan.Overwrites);
+
+            // the prompt and the status name the formula cells
+            Check("WritePrompt: with formula cells", DataPlan.WritePrompt(120, 35, 3)
+                == "120 hücre yazılacak; 35 dolu hücrenin üzerine yazılacak; 3 formüllü hücre atlandı. Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)");
+            Check("WritePrompt: no formula cells is the spec text", DataPlan.WritePrompt(1, 0, 0)
+                == "1 hücre yazılacak; 0 dolu hücrenin üzerine yazılacak. Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)");
+            Check("FetchStatus: with formula cells", DataPlan.FetchStatus(4, 0, 0, 2) == "4 satır güncellendi, 2 formüllü hücre atlandı");
+
+            // ColumnCells / IsFormula
+            var grid = (object[,])System.Array.CreateInstance(typeof(object), new[] { 3, 1 }, new[] { 1, 1 });
+            grid[1, 1] = "=A1"; grid[2, 1] = 5.0; grid[3, 1] = -2146826246;
+            var cells = DataPlan.ColumnCells(grid, 3);
+            Check("ColumnCells: a 1-based grid", cells.Length == 3 && (string)cells[0] == "=A1" && (double)cells[1] == 5.0 && cells[2] is int);
+            Check("ColumnCells: a single cell answers a scalar", DataPlan.ColumnCells("x", 1).Length == 1 && (string)DataPlan.ColumnCells("x", 1)[0] == "x");
+            Check("IsFormula", DataPlan.IsFormula("=SUM(A1)") && !DataPlan.IsFormula("12") && !DataPlan.IsFormula(5.0) && !DataPlan.IsFormula(null)
+                && !DataPlan.IsFormula(""));
+
+            // Text format (R10)
+            Check("IsTextFormat: @ only", DataPlan.IsTextFormat("@") && !DataPlan.IsTextFormat("General") && !DataPlan.IsTextFormat(null)
+                && !DataPlan.IsTextFormat(DBNull.Value));
+            Check("TextFor: a Text-formatted block gets no apostrophe", DataPlan.TextFor("12", true) == "12" && DataPlan.TextFor("=x", true) == "=x");
+            Check("TextFor: other or mixed formats keep the prefix", DataPlan.TextFor("12", false) == "'12" && DataPlan.TextFor("abc", false) == "abc");
         }
 
         // KeyedRows, FillsByBlocks and CheckHeader (DataPlan.cs): what the add-in reads from a data sheet.

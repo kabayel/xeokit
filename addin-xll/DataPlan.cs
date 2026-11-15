@@ -59,6 +59,15 @@ namespace KTechAddons
     {
         public int Row;          // 1-based sheet row
         public object Value;     // double or string
+        public bool Filled;      // the cell is not empty now (writing it overwrites a value)
+    }
+
+    // What the cached values cannot tell about a cell about to be written: it holds a formula (its result may read as ""),
+    // or an error value (#N/A ... reads as "" in the cache).
+    public struct CellState
+    {
+        public bool Formula;
+        public bool Error;
     }
 
     public sealed class ColumnWrite
@@ -74,6 +83,7 @@ namespace KTechAddons
         public List<ColumnWrite> Columns = new List<ColumnWrite>();
         public int Cells;        // cells that will be written
         public int Overwrites;   // of those, cells that are not empty now
+        public int FormulaSkipped;   // planned cells left out because they hold a formula (GuardFormulas)
     }
 
     public sealed class ReportRow
@@ -283,9 +293,10 @@ namespace KTechAddons
                     if (index < used.Length && used[index] != null && col >= 0 && col < used[index].Length) current = used[index][col];
                     var value = fr.Values[a];
                     if (Unchanged(current, value)) continue;
-                    cw.Cells.Add(new CellWrite { Row = fr.Row, Value = value });
+                    bool filled = !IsEmpty(current);
+                    cw.Cells.Add(new CellWrite { Row = fr.Row, Value = value, Filled = filled });
                     plan.Cells++;
-                    if (!IsEmpty(current)) plan.Overwrites++;
+                    if (filled) plan.Overwrites++;
                 }
                 if (cw.Cells.Count == 0) continue;
                 if (cw.IsNew) nextNew++;
@@ -381,6 +392,60 @@ namespace KTechAddons
             return runs;
         }
 
+        // The plan without the cells that hold a formula (E2 never overwrites a formula: ruling R9), counted in
+        // FormulaSkipped; a cell holding an error value without a formula is filled, so writing it is an overwrite.
+        // state(column, row): column as in ColumnWrite.Column, row the sheet row.  Columns left without cells are dropped.
+        public static WritePlan GuardFormulas(WritePlan plan, Func<int, int, CellState> state)
+        {
+            var guarded = new WritePlan { FormulaSkipped = plan.FormulaSkipped };
+            foreach (var col in plan.Columns)
+            {
+                var kept = new ColumnWrite { Column = col.Column, Header = col.Header, IsNew = col.IsNew };
+                foreach (var cell in col.Cells)
+                {
+                    var st = state(col.Column, cell.Row);
+                    if (st.Formula)
+                    {
+                        guarded.FormulaSkipped++;
+                        continue;
+                    }
+                    var c = cell;
+                    c.Filled = cell.Filled || st.Error;
+                    kept.Cells.Add(c);
+                    guarded.Cells++;
+                    if (c.Filled) guarded.Overwrites++;
+                }
+                if (kept.Cells.Count > 0) guarded.Columns.Add(kept);
+            }
+            return guarded;
+        }
+
+        // A one-column range's Value2 or Formula as `count` cells: Excel answers a scalar for one cell and an object[,] (any
+        // lower bounds) otherwise.
+        public static object[] ColumnCells(object value, int count)
+        {
+            var cells = new object[Math.Max(0, count)];
+            var grid = value as object[,];
+            if (grid == null)
+            {
+                if (cells.Length > 0) cells[0] = value;
+                return cells;
+            }
+            int r0 = grid.GetLowerBound(0), c0 = grid.GetLowerBound(1);
+            for (int i = 0; i < cells.Length && r0 + i <= grid.GetUpperBound(0); i++) cells[i] = grid[r0 + i, c0];
+            return cells;
+        }
+
+        // A cell's Formula text is a formula when it starts with "=" (a constant's Formula is the constant itself).
+        public static bool IsFormula(object formula) => formula is string && ((string)formula).StartsWith("=", StringComparison.Ordinal);
+
+        // Range.NumberFormat of a block: "@" (text) for every cell, null (mixed) or another format.
+        public static bool IsTextFormat(object numberFormat) => numberFormat as string == "@";
+
+        // Text to write into a block: as is when every cell is formatted as text (Excel keeps it as text there and an
+        // apostrophe would be stored literally: ruling R10), else ExcelText (also when the formats are mixed).
+        public static string TextFor(string s, bool textFormat) => textFormat ? s ?? "" : ExcelText(s);
+
         // Sheet rows that get at least one cell written.
         public static int UpdatedRows(WritePlan plan) =>
             plan.Columns.SelectMany(c => c.Cells.Select(x => x.Row)).Distinct().Count();
@@ -404,17 +469,24 @@ namespace KTechAddons
         public static string SheetLink(string sheet, int row) =>
             "'" + (sheet ?? "").Replace("'", "''") + "'!A" + row.ToString(CultureInfo.InvariantCulture);
 
-        // The overwrite question of the attribute write (spec E2 step 5).
-        public static string WritePrompt(int cells, int overwrites) =>
+        // The overwrite question of the attribute write (spec E2 step 5), with the formula cells left out when there are any.
+        public static string WritePrompt(int cells, int overwrites, int formulaSkipped = 0) =>
             cells.ToString(CultureInfo.InvariantCulture) + " hücre yazılacak; " + overwrites.ToString(CultureInfo.InvariantCulture)
-            + " dolu hücrenin üzerine yazılacak. Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)";
+            + " dolu hücrenin üzerine yazılacak" + (formulaSkipped > 0 ? "; " + FormulaText(formulaSkipped) : "")
+            + ". Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)";
 
-        // Status after the write: "N satır güncellendi", plus the unmatched rows and the skipped values when not zero.
-        public static string FetchStatus(int updatedRows, int unmatchedRows, int skipped)
+        // "{k} formüllü hücre atlandı"
+        public static string FormulaText(int formulaSkipped) =>
+            formulaSkipped.ToString(CultureInfo.InvariantCulture) + " formüllü hücre atlandı";
+
+        // Status after the write: "N satır güncellendi", plus the unmatched rows, the skipped values and the formula cells
+        // left out when not zero.
+        public static string FetchStatus(int updatedRows, int unmatchedRows, int skipped, int formulaSkipped = 0)
         {
             var parts = new List<string> { updatedRows.ToString(CultureInfo.InvariantCulture) + " satır güncellendi" };
             if (unmatchedRows > 0) parts.Add(unmatchedRows.ToString(CultureInfo.InvariantCulture) + " satır modelde bulunamadı");
             if (skipped > 0) parts.Add(skipped.ToString(CultureInfo.InvariantCulture) + " bileşende sayı yoktu");
+            if (formulaSkipped > 0) parts.Add(FormulaText(formulaSkipped));
             return string.Join(", ", parts);
         }
 

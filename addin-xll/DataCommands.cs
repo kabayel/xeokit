@@ -150,13 +150,16 @@ namespace KTechAddons
                 }
                 int usedRow = used.Row, usedColumn = used.Column;
                 var plan = DataPlan.PlanWrite(cells, usedRow, request.Keys, answer.Names, rows);
+                int stateReads = 0;
+                if (plan.Cells > 0) plan = DataPlan.GuardFormulas(plan, CellStates(sheet, usedColumn, plan, out stateReads));
                 if (plan.Cells == 0)
                 {
-                    pane.ShowStatus("Yazılacak değer yok.");
-                    Log.Write("attributes #" + request.Id + ": nothing to write");
+                    pane.ShowStatus("Yazılacak değer yok." + (plan.FormulaSkipped > 0 ? " (" + DataPlan.FormulaText(plan.FormulaSkipped) + ")" : ""));
+                    Log.Write("attributes #" + request.Id + ": nothing to write, " + plan.FormulaSkipped + " formula cells left out");
                     return;
                 }
-                var choice = MessageBox.Show(DataPlan.WritePrompt(plan.Cells, plan.Overwrites), "Modelden getir",
+                Log.Write("attributes #" + request.Id + ": " + stateReads + " formula/error reads, " + plan.FormulaSkipped + " formula cells left out");
+                var choice = MessageBox.Show(DataPlan.WritePrompt(plan.Cells, plan.Overwrites, plan.FormulaSkipped), "Modelden getir",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                 if (choice != DialogResult.Yes)
                 {
@@ -166,7 +169,7 @@ namespace KTechAddons
                 }
                 var watch = Stopwatch.StartNew();
                 int writes = WriteCells(sheet, usedRow, usedColumn, plan);
-                pane.ShowStatus(DataPlan.FetchStatus(DataPlan.UpdatedRows(plan), unmatched, answer.Skipped));
+                pane.ShowStatus(DataPlan.FetchStatus(DataPlan.UpdatedRows(plan), unmatched, answer.Skipped, plan.FormulaSkipped));
                 Log.Write("attributes #" + request.Id + " written: " + plan.Cells + " cells (" + plan.Overwrites + " overwrites) in "
                     + plan.Columns.Count + " columns, " + writes + " writes, " + watch.ElapsedMilliseconds + " ms");
             }
@@ -192,18 +195,28 @@ namespace KTechAddons
                     int column = usedColumn + col.Column;
                     if (col.IsNew)
                     {
-                        Block(sheet, usedRow, column, 1, 1).Value2 = DataPlan.ExcelText(col.Header);
+                        var head = Block(sheet, usedRow, column, 1, 1);
+                        object headFormat = head.NumberFormat;
+                        head.Value2 = DataPlan.TextFor(col.Header, DataPlan.IsTextFormat(headFormat));
                         writes++;
                     }
                     foreach (var run in DataPlan.WriteRuns(col.Cells))
                     {
+                        var range = Block(sheet, run.FirstRow, column, run.Values.Length, 1);
+                        // Text-formatted cells keep text as it is; an apostrophe there would be stored literally (R10).
+                        bool textFormat = false;
+                        if (run.Values.Any(v => v is string))
+                        {
+                            object format = range.NumberFormat;   // null when the run's formats differ
+                            textFormat = DataPlan.IsTextFormat(format);
+                        }
                         var grid = new object[run.Values.Length, 1];
                         for (int i = 0; i < run.Values.Length; i++)
                         {
                             var text = run.Values[i] as string;
-                            grid[i, 0] = text != null ? DataPlan.ExcelText(text) : run.Values[i];
+                            grid[i, 0] = text != null ? DataPlan.TextFor(text, textFormat) : run.Values[i];
                         }
-                        Block(sheet, run.FirstRow, column, run.Values.Length, 1).Value2 = grid;
+                        range.Value2 = grid;
                         writes++;
                     }
                 }
@@ -215,6 +228,61 @@ namespace KTechAddons
             }
             return writes;
         }
+
+        // Formula and error cells among the planned cells of the existing columns, read once per run of consecutive rows:
+        // HasFormula first (true / false / null when mixed), the formulas only for a mixed run; Value2 (errors arrive as
+        // Int32 codes) only for a run with a cell the cached values show as empty.  New columns lie right of the used
+        // range, where every cell is empty.  The answer is state(column, row) for DataPlan.GuardFormulas.
+        static Func<int, int, CellState> CellStates(Excel.Worksheet sheet, int usedColumn, WritePlan plan, out int reads)
+        {
+            var states = new Dictionary<long, CellState>();
+            reads = 0;
+            foreach (var col in plan.Columns)
+            {
+                if (col.IsNew) continue;
+                var filled = new Dictionary<int, bool>();
+                foreach (var c in col.Cells) filled[c.Row] = c.Filled;
+                foreach (var run in DataPlan.WriteRuns(col.Cells))
+                {
+                    int n = run.Values.Length;
+                    var range = Block(sheet, run.FirstRow, usedColumn + col.Column, n, 1);
+                    object has = range.HasFormula;
+                    reads++;
+                    var formula = new bool[n];
+                    if (has is bool)
+                    {
+                        if ((bool)has) for (int i = 0; i < n; i++) formula[i] = true;
+                    }
+                    else
+                    {
+                        object formulaGrid = range.Formula;
+                        var formulas = DataPlan.ColumnCells(formulaGrid, n);
+                        reads++;
+                        for (int i = 0; i < n; i++) formula[i] = DataPlan.IsFormula(formulas[i]);
+                    }
+                    var error = new bool[n];
+                    bool needErrors = false;
+                    for (int i = 0; i < n; i++) if (!formula[i] && !filled[run.FirstRow + i]) needErrors = true;
+                    if (needErrors)
+                    {
+                        object valueGrid = range.Value2;
+                        var values = DataPlan.ColumnCells(valueGrid, n);
+                        reads++;
+                        for (int i = 0; i < n; i++) error[i] = values[i] is int;
+                    }
+                    for (int i = 0; i < n; i++)
+                        if (formula[i] || error[i])
+                            states[StateKey(col.Column, run.FirstRow + i)] = new CellState { Formula = formula[i], Error = error[i] };
+                }
+            }
+            return (column, row) =>
+            {
+                CellState st;
+                return states.TryGetValue(StateKey(column, row), out st) ? st : default(CellState);
+            };
+        }
+
+        static long StateKey(int column, int row) => ((long)column << 32) | (uint)row;
 
         // A sheet filter (or a table's) is on: then hidden rows are not selected rows.  Rows hidden by hand still count.
         static bool Filtered(Excel.Worksheet sheet)
