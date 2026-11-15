@@ -205,3 +205,160 @@ export function matchObjectsToRows(objects, rowMatches, canonFn = canon) {
   for (const [row, ids] of loose) if (!matchedRows.has(row)) for (const id of ids) strict.add(id);
   return [...strict];
 }
+
+// ---- viewer side: exact row matching, number reading, totals, batching (Excel data, E1-E3) ----------------------------
+
+// Reads a number off the front of a cell: "12,5", "12.5 kg", "1.250,5", "1,250.5" ("1,250" is 1.25).  Returns
+// { n, decimals } or null.  When both separators appear the last one is the decimal separator; a single kind that
+// repeats is a thousands separator; a single "," or "." once is the decimal separator.
+function readNumber(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? { n: v, decimals: (String(v).split(".")[1] || "").replace(/e.*/i, "").length } : null;
+  if (typeof v !== "string") return null;
+  const m = /^\s*([-+]?)(\d+(?:[.,]\d+)*)(.*)$/s.exec(v);
+  if (!m) return null;
+  const rest = m[3];
+  if (/^[.,\d]/.test(rest) || /^e[+-]?\d/i.test(rest)) return null;          // "1e3" and "12.5.x" are not numbers with a unit
+  let digits = m[2], decimals = 0;
+  const lastDot = digits.lastIndexOf("."), lastComma = digits.lastIndexOf(",");
+  const dots = digits.split(".").length - 1, commas = digits.split(",").length - 1;
+  let dec = -1;
+  if (lastDot >= 0 && lastComma >= 0) dec = Math.max(lastDot, lastComma);
+  else if (lastDot >= 0 && dots === 1) dec = lastDot;
+  else if (lastComma >= 0 && commas === 1) dec = lastComma;
+  if (dec >= 0) { decimals = digits.length - dec - 1; digits = digits.slice(0, dec).replace(/[.,]/g, "") + "." + digits.slice(dec + 1); }
+  else digits = digits.replace(/[.,]/g, "");
+  const n = Number((m[1] === "-" ? "-" : "") + digits);
+  return Number.isFinite(n) ? { n, decimals } : null;
+}
+export const parseNumber = (v) => readNumber(v)?.n ?? null;
+export const decimalsOf = (v) => readNumber(v)?.decimals ?? 0;
+
+// Exact row -> object matching, no fallback: an object belongs to a row when every key cell value of the row is among its
+// attribute values (objectMatchesRow).  objects: [id, Map(canon attr -> value)]; rowMatches: Map(row -> [{ attr, value }]).
+// Returns Map(row -> ids) for the rows that matched at least one object.
+export function matchRowsExact(objects, rowMatches, canonFn = canon) {
+  const sets = new Map(), byValue = new Map();                    // id -> Set(canon values); canon value -> [id]
+  for (const [id, attrs] of objects) {
+    const values = objectValues(attrs, canonFn);
+    sets.set(id, values);
+    for (const v of values) { if (!byValue.has(v)) byValue.set(v, []); byValue.get(v).push(id); }
+  }
+  const out = new Map();
+  for (const [row, list] of rowMatches) {
+    const first = list.map((m) => canonFn(m.value)).find(Boolean);
+    if (!first) continue;
+    const ids = (byValue.get(first) || []).filter((id) => objectMatchesRow(sets.get(id), list, canonFn));
+    if (ids.length) out.set(row, ids);
+  }
+  return out;
+}
+
+const isEmptyValue = (v) => text(v).trim() === "";
+
+// "sum" when there is at least one non-empty value and every non-empty value is a number, else "list".
+export function defaultMode(values) {
+  const filled = (values || []).filter((v) => !isEmptyValue(v));
+  return filled.length && filled.every((v) => parseNumber(v) !== null) ? "sum" : "list";
+}
+
+// Per sheet row, one value per chosen column.  columns: [{ name, mode: "sum" | "list" }].  attributesOf(id) -> { name: value }.
+// sum: the numbers added, rounded to the most decimals among them; null when none.  list: canon-distinct values joined with
+// "; " in first-seen order and spelling; null when none.  skipped: components (once per column) whose value was not a number.
+export function aggregateRows(rowIds, attributesOf, columns) {
+  const wanted = columns.map((c) => canon(c.name));
+  const cache = new Map();                                       // id -> value per column
+  const valuesOf = (id) => {
+    if (!cache.has(id)) {
+      const found = new Array(columns.length).fill(undefined);
+      for (const [k, v] of Object.entries(attributesOf(id) || {})) {
+        const ck = canon(k);
+        wanted.forEach((w, i) => { if (found[i] === undefined && w === ck) found[i] = v; });
+      }
+      cache.set(id, found);
+    }
+    return cache.get(id);
+  };
+  const skippedKeys = new Set();
+  const rows = [];
+  for (const [row, ids] of rowIds) {
+    const values = columns.map((col, i) => {
+      if (col.mode === "sum") {
+        let sum = 0, any = false, decimals = 0;
+        for (const id of ids) {
+          const v = valuesOf(id)[i];
+          if (v === undefined || isEmptyValue(v)) continue;
+          const r = readNumber(v);
+          if (!r) { skippedKeys.add(i + "\0" + id); continue; }
+          sum += r.n; any = true; decimals = Math.max(decimals, r.decimals);
+        }
+        return any ? Number(sum.toFixed(Math.min(decimals, 100))) : null;
+      }
+      const seen = new Set(), list = [];
+      for (const id of ids) {
+        const v = valuesOf(id)[i];
+        if (v === undefined || isEmptyValue(v)) continue;
+        const c = canon(v);
+        if (seen.has(c)) continue;
+        seen.add(c); list.push(text(v));
+      }
+      return list.length ? list.join("; ") : null;
+    });
+    rows.push({ row, values });
+  }
+  return { rows, skipped: skippedKeys.size };
+}
+
+// The colour of the most rows an object belongs to; a tie goes to the colour of the smallest row number.
+export function colorOfObjects(rowIds, colorOfRow) {
+  const per = new Map();                                         // id -> Map(colour -> { count, firstRow })
+  for (const [row, ids] of rowIds) {
+    const color = colorOfRow.get(row);
+    if (color === undefined) continue;
+    for (const id of ids) {
+      if (!per.has(id)) per.set(id, new Map());
+      const m = per.get(id), e = m.get(color);
+      if (e) { e.count++; if (row < e.firstRow) e.firstRow = row; } else m.set(color, { count: 1, firstRow: row });
+    }
+  }
+  const out = new Map();
+  for (const [id, m] of per) {
+    let best = null;
+    for (const [color, e] of m) if (!best || e.count > best.count || (e.count === best.count && e.firstRow < best.firstRow)) best = { color, ...e };
+    out.set(id, best.color);
+  }
+  return out;
+}
+
+export function batches(list, size = 500) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+// Answers of api/find for consecutive batches -> one answer; `row` of each batch is an index into that batch's rows, and
+// batchRows[b][i].row is the sheet row.  null when any answer is missing.
+export function mergeFindAnswers(batchRows, answers) {
+  if (answers.some((a) => !a)) return null;
+  const files = new Map(), unmatched = [];
+  let building = false;
+  answers.forEach((a, b) => {
+    const sheetRow = (m) => ({ ...m, row: batchRows[b][m.row].row });
+    for (const f of a.files || []) {
+      if (!files.has(f.id)) files.set(f.id, { ...f, matches: [] });
+      files.get(f.id).matches.push(...(f.matches || []).map(sheetRow));
+    }
+    unmatched.push(...(a.unmatched || []).map(sheetRow));
+    if (a.building) building = true;
+  });
+  return { files: [...files.values()], unmatched, building };
+}
+
+// merged.unmatched -> one entry per sheet row, ascending, with the cells found in no model.
+export function unmatchedRows(merged) {
+  const byRow = new Map();
+  for (const { row, attr, value } of merged.unmatched || []) {
+    if (!byRow.has(row)) byRow.set(row, []);
+    byRow.get(row).push({ attr, value });
+  }
+  return [...byRow].sort((a, b) => a[0] - b[0]).map(([row, missing]) => ({ row, missing }));
+}
