@@ -19,6 +19,8 @@
   <textarea id="rows">[{ "Pipeline Reference": "G0-D18-G0-881019" }]</textarea>
   <label><input type="checkbox" id="mimic"> WebView2 taklidi</label> <button id="reload">Yeniden yükle</button>
   <button id="show">show</button>
+  <div><button id="colorize">colorize (2 renk)</button> <button id="colorShow">colorize + show</button>
+    <button id="uncolor">uncolor</button> <button id="clear">clear</button></div>
   <pre id="log"></pre>
 </aside>
 <script>
@@ -61,13 +63,26 @@ addEventListener("message", (e) => {
   log.textContent += JSON.stringify(e.data) + "\n";
   log.scrollTop = log.scrollHeight;
 });
-document.getElementById("show").onclick = () => {
-  let rows;
-  try { rows = JSON.parse(document.getElementById("rows").value); } catch (err) { log.textContent += "bad JSON: " + err.message + "\n"; return; }
-  const msg = { type: "show", rows };
+function send(msg) {
+  log.textContent += "→ " + msg.type + "\n";
   if (document.getElementById("mimic").checked) frame.__wvListener({ data: msg });
   else frame.contentWindow.postMessage(msg, location.origin);
-};
+}
+function showMsg() {
+  try { return { type: "show", rows: JSON.parse(document.getElementById("rows").value) }; }
+  catch (err) { log.textContent += "bad JSON: " + err.message + "\n"; return null; }
+}
+document.getElementById("show").onclick = () => { const msg = showMsg(); if (msg) send(msg); };
+// two colours over the small G0-D18 set (sheet rows 2-4), and row 5 matching no file (counted as not found)
+const COLORIZE = { type: "colorize", groups: [
+  { color: "#00B050", label: "Montajlı", rows: [{ row: 2, keys: { Pipeline: "G0-D18-G0-881019" } }, { row: 3, keys: { Pipeline: "G0-D18-G0-881020" } }] },
+  { color: "#FF0000", label: "", rows: [{ row: 4, keys: { Pipeline: "G0-D18-G0-961023" } }, { row: 5, keys: { Pipeline: "YOK-123456" } }] },
+] };
+document.getElementById("colorize").onclick = () => send(COLORIZE);
+// a show right behind the colorize must wait for its load and not cancel it
+document.getElementById("colorShow").onclick = () => { send(COLORIZE); const msg = showMsg(); if (msg) send(msg); };
+document.getElementById("uncolor").onclick = () => send({ type: "uncolor" });
+document.getElementById("clear").onclick = () => send({ type: "clear" });
 </script>
 </body>
 </html>

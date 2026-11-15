@@ -54,6 +54,15 @@
     ["Eşleşen bileşen yok.", "No matching component.", "Подходящих компонентов нет."],
     ["Satırlar aranamadı: sunucuya ulaşılamadı.", "Rows could not be looked up: the server is not reachable.", "Не удалось найти строки: сервер недоступен."],
     ["Dosyalar yüklenemedi: ", "Files could not be loaded: ", "Не удалось загрузить файлы: "],
+    // Excel add-in: colouring the model from sheet rows (lib/excel-data.mjs)
+    ["Öznitelik dizini hazırlanıyor, az sonra yeniden deneyin.", "The attribute index is being prepared, try again shortly.", "Индекс атрибутов готовится, повторите попытку чуть позже."],
+    ["{n} bileşen renklendirildi, {m} satır modelde bulunamadı", "{n} components coloured, {m} rows not found in the model", "Окрашено компонентов: {n}, строк не найдено в модели: {m}"],
+    ["Renkler", "Colours", "Цвета"],
+    ["Renkleri kaldır", "Remove the colours", "Убрать цвета"],
+    ["Renkler kaldırıldı.", "Colours removed.", "Цвета убраны."],
+    ["Renksiz", "No colour", "Без цвета"],
+    ["{r} satır · {c} bileşen", "{r} rows · {c} components", "строк: {r} · компонентов: {c}"],
+    ["Hata: ", "Error: ", "Ошибка: "],
     ["{n} bileşen seçildi.", "{n} components selected.", "Выбрано компонентов: {n}."],
     ["Bir elemana tıklayın.", "Click an element.", "Нажмите на элемент."],
     // bottom bar
