@@ -333,6 +333,117 @@ namespace KTechAddons.Tests
             Check("Bridge.ReportSheetName", Bridge.ReportSheetName == "Eşleşmeyenler");
 
             RunSheetReading();
+            RunWriting();
+        }
+
+        static Dictionary<string, object> J(params object[] kv)
+        {
+            var d = new Dictionary<string, object>();
+            for (int i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1];
+            return d;
+        }
+
+        static object[] A(params object[] items) => items;
+
+        static CellWrite CW(int row, object value) => new CellWrite { Row = row, Value = value };
+
+        // HiddenRows, WriteRuns, the write texts and the page answers (DataPlan.cs): what the fetch and the report write.
+        static void RunWriting()
+        {
+            // HiddenRows: rows 10..1009, hidden: 100..149 and 500
+            Func<int, bool> isHidden = r => (r >= 100 && r < 150) || r == 500;
+            int reads = 0;
+            Func<int, int, bool?> readHidden = (row, rows) =>
+            {
+                reads++;
+                bool first = isHidden(row);
+                for (int r = row; r < row + rows; r++) if (isHidden(r) != first) return null;
+                return first;
+            };
+            var hidden = DataPlan.HiddenRows(10, 1000, 256, readHidden);
+            Check("HiddenRows: exactly the hidden rows", hidden.Count == 51 && hidden.Contains(100) && hidden.Contains(149)
+                && hidden.Contains(500) && !hidden.Contains(99) && !hidden.Contains(150));
+            Check("HiddenRows: far fewer reads than rows (" + reads + ")", reads < 60);
+            reads = 0;
+            var none = DataPlan.HiddenRows(1000, 600, 256, (row, rows) => { reads++; return false; });
+            Check("HiddenRows: all visible, one read per chunk", none.Count == 0 && reads == 3);
+            var stubborn = DataPlan.HiddenRows(1, 3, 256, (row, rows) => null);
+            Check("HiddenRows: a single row answering null is visible", stubborn.Count == 0);
+            Check("HiddenRows: nothing", DataPlan.HiddenRows(5, 0, 256, (row, rows) => true).Count == 0);
+
+            // WriteRuns
+            var runs = DataPlan.WriteRuns(new[] { CW(7, "c"), CW(5, 1.0), CW(6, "b"), CW(9, 2.0), CW(12, "x"), CW(6, "b2") });
+            Check("WriteRuns: sorted runs of consecutive rows", runs.Count == 3 && runs[0].FirstRow == 5 && runs[0].Values.Length == 3
+                && runs[1].FirstRow == 9 && runs[1].Values.Length == 1 && runs[2].FirstRow == 12);
+            Check("WriteRuns: values in row order, the last value of a repeated row wins",
+                (double)runs[0].Values[0] == 1.0 && (string)runs[0].Values[1] == "b2" && (string)runs[0].Values[2] == "c");
+            Check("WriteRuns: nothing", DataPlan.WriteRuns(new CellWrite[0]).Count == 0);
+
+            // UpdatedRows
+            var plan = new WritePlan();
+            plan.Columns.Add(new ColumnWrite { Cells = { CW(3, 1.0), CW(4, 2.0) } });
+            plan.Columns.Add(new ColumnWrite { Cells = { CW(4, "a"), CW(8, "b") } });
+            Check("UpdatedRows: distinct rows over the columns", DataPlan.UpdatedRows(plan) == 3);
+
+            // ExcelText
+            Check("ExcelText: plain text unchanged", DataPlan.ExcelText("Montajlı; Sipariş") == "Montajlı; Sipariş");
+            Check("ExcelText: key-like text unchanged", DataPlan.ExcelText("12-ABC-003") == "12-ABC-003");
+            Check("ExcelText: a formula is kept as text", DataPlan.ExcelText("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")");
+            Check("ExcelText: leading + - @", DataPlan.ExcelText("+1") == "'+1" && DataPlan.ExcelText("-x") == "'-x" && DataPlan.ExcelText("@a") == "'@a");
+            Check("ExcelText: number- and date-like text", DataPlan.ExcelText("12") == "'12" && DataPlan.ExcelText("1/2") == "'1/2"
+                && DataPlan.ExcelText("1.250,5") == "'1.250,5" && DataPlan.ExcelText("(3)") == "'(3)" && DataPlan.ExcelText("12 %") == "'12 %");
+            Check("ExcelText: a list with a separator other than the number ones stays", DataPlan.ExcelText("1,5; 2") == "1,5; 2");
+            Check("ExcelText: truth values", DataPlan.ExcelText("true") == "'true" && DataPlan.ExcelText("Doğru") == "'Doğru");
+            Check("ExcelText: no digit is no number", DataPlan.ExcelText("e") == "e" && DataPlan.ExcelText("") == "");
+
+            // SheetLink
+            Check("SheetLink: quoted", DataPlan.SheetLink("Veri 1", 7) == "'Veri 1'!A7");
+            Check("SheetLink: apostrophe doubled", DataPlan.SheetLink("Ali'nin", 12) == "'Ali''nin'!A12");
+
+            // WritePrompt / FetchStatus
+            Check("WritePrompt: the spec text", DataPlan.WritePrompt(120, 35)
+                == "120 hücre yazılacak; 35 dolu hücrenin üzerine yazılacak. Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)");
+            Check("FetchStatus: updated only", DataPlan.FetchStatus(4, 0, 0) == "4 satır güncellendi");
+            Check("FetchStatus: with unmatched and skipped",
+                DataPlan.FetchStatus(4, 2, 3) == "4 satır güncellendi, 2 satır modelde bulunamadı, 3 bileşende sayı yoktu");
+            Check("FetchStatus: skipped only", DataPlan.FetchStatus(1, 0, 3) == "1 satır güncellendi, 3 bileşende sayı yoktu");
+
+            // ParseAttributes: as JavaScriptSerializer gives it (int, decimal, object[], dictionaries)
+            var attrs = DataPlan.ParseAttributes(J(
+                "type", "attributes",
+                "columns", A(J("name", "WEIGHT", "mode", "sum"), J("name", "Status", "mode", "list")),
+                "rows", A(J("row", 5, "values", A(12.5m, "Montajlı")), J("row", 6, "values", A(3, null)), J("values", A(1)),
+                    J("row", 7.5m, "values", A(1)), J("row", 8, "values", A(true, J("x", 1)))),
+                "skipped", 3,
+                "unmatchedRows", A(9, 10, "x")));
+            Check("ParseAttributes: names", attrs.Names.SequenceEqual(new[] { "WEIGHT", "Status" }));
+            Check("ParseAttributes: rows with a whole row number only", attrs.Rows.Count == 3 && attrs.Rows[0].Row == 5
+                && attrs.Rows[1].Row == 6 && attrs.Rows[2].Row == 8);
+            Check("ParseAttributes: numbers become double, text stays, null stays",
+                (double)attrs.Rows[0].Values[0] == 12.5 && (string)attrs.Rows[0].Values[1] == "Montajlı"
+                && (double)attrs.Rows[1].Values[0] == 3.0 && attrs.Rows[1].Values[1] == null);
+            Check("ParseAttributes: true is text, an object is nothing", (string)attrs.Rows[2].Values[0] == "true" && attrs.Rows[2].Values[1] == null);
+            Check("ParseAttributes: skipped and unmatched rows", attrs.Skipped == 3 && attrs.UnmatchedRows.SequenceEqual(new[] { 9, 10 }));
+            var empty = DataPlan.ParseAttributes(J("type", "attributes", "columns", A(), "rows", A(), "skipped", 0, "unmatchedRows", A(4)));
+            Check("ParseAttributes: nothing matched", empty.Names.Count == 0 && empty.Rows.Count == 0 && empty.UnmatchedRows.SequenceEqual(new[] { 4 }));
+            Check("ParseAttributes: null message", DataPlan.ParseAttributes(null).Rows.Count == 0);
+            var planned = DataPlan.PlanWrite(new[] { R("UID", "WEIGHT"), R("u1", 1.0) }, 4, Keys, attrs.Names, attrs.Rows);
+            Check("ParseAttributes + PlanWrite: rows 5, 6 and 8 into WEIGHT, Status a new column",
+                planned.Columns.Count == 2 && planned.Columns[0].Column == 1 && planned.Columns[0].Cells.Count == 3
+                && planned.Columns[1].IsNew && planned.Columns[1].Column == 2 && planned.Overwrites == 1);
+
+            // ParseChecked
+            var checkedAnswer = DataPlan.ParseChecked(J(
+                "type", "checked", "total", 120,
+                "rows", A(J("row", 9, "missing", A(J("attr", "UID", "value", "u9"))),
+                    J("row", 4, "missing", A(J("attr", "ISOKEY-Unique", "value", "12-ABC-003"), J("attr", "UID", "value", 7))),
+                    J("missing", A()))));
+            Check("ParseChecked: total, rows in sheet order", checkedAnswer.Total == 120 && checkedAnswer.Rows.Count == 2
+                && checkedAnswer.Rows[0].Row == 4 && checkedAnswer.Rows[1].Row == 9);
+            Check("ParseChecked: missing pairs, numbers as text", checkedAnswer.Rows[0].Missing.Count == 2
+                && checkedAnswer.Rows[0].Missing[0].Key == "ISOKEY-Unique" && checkedAnswer.Rows[0].Missing[0].Value == "12-ABC-003"
+                && checkedAnswer.Rows[0].Missing[1].Value == "7");
+            Check("ParseChecked: nothing unmatched", DataPlan.ParseChecked(J("type", "checked", "total", 3, "rows", A())).Rows.Count == 0);
         }
 
         // KeyedRows, FillsByBlocks and CheckHeader (DataPlan.cs): what the add-in reads from a data sheet.

@@ -1,6 +1,7 @@
 // COM side of the add-in for one viewer pane: Excel selection -> "show" message, viewer "picked" rows -> Excel selection,
-// and the "Model verisi" requests (colour from the Color column, uncolour, clear, key columns).  Also reads the "Ayarlar"
-// sheet (Sunucu, Sayfa).  The decisions live in Bridge and DataPlan; this class only moves values in and out.
+// and the "Model verisi" requests (colour from the Color column, uncolour, clear, key columns; fetch and the unmatched-row
+// report are in DataCommands.cs).  Also reads the "Ayarlar" sheet (Sunucu, Sayfa).  The decisions live in Bridge and
+// DataPlan; this class only moves values in and out.
 // Whole-sheet reads go through one SheetCache, which Excel's change events invalidate (AddIn wires them).
 // Excel raises its events on its main thread and SheetSelectionChange fires synchronously inside Select(), so a plain flag
 // keeps our own selection from being sent back to the viewer.
@@ -16,7 +17,7 @@ using Excel = Microsoft.Office.Interop.Excel;
 
 namespace KTechAddons
 {
-    internal sealed class ExcelLink
+    internal sealed partial class ExcelLink
     {
         const int RowLimit = 500;           // the server's /api/find limit
         const int ReverseMaxRows = 50000;   // bigger sheets: no reverse lookup
@@ -54,6 +55,7 @@ namespace KTechAddons
         // The page is ready (first load or after a login): send the current selection, or else the last rows sent.
         public void OnReady()
         {
+            ForgetRequests();   // a reloaded page answers no request sent to the previous one
             try
             {
                 var sheet = (object)app.ActiveSheet as Excel.Worksheet;
@@ -285,11 +287,6 @@ namespace KTechAddons
             MessageBox.Show(text.ToString(), "Anahtar sütunlar", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        // Modelden getir (E2) and Eşleşmeyenleri bul (E3): not in this version yet.
-        public void Fetch() => pane.ShowStatus("Modelden getir henüz hazır değil.");
-
-        public void Check() => pane.ShowStatus("Eşleşmeyenleri bul henüz hazır değil.");
-
         // The page's "colorized" answer: its counts on the status line.  Never throws.
         public void OnColorized(string json)
         {
@@ -316,8 +313,8 @@ namespace KTechAddons
             }
         }
 
-        // The data sheet of the active workbook: the Ayarlar "Sayfa" sheet when set, else the active sheet unless that is
-        // Ayarlar or the report sheet.  null with the reason in `problem`.
+        // The data sheet of the active workbook: the Ayarlar "Sayfa" sheet when set (never Ayarlar or the report sheet
+        // itself), else the active sheet unless that is Ayarlar or the report sheet.  null with the reason in `problem`.
         Excel.Worksheet DataSheet(out string problem)
         {
             problem = null;
@@ -328,6 +325,11 @@ namespace KTechAddons
                 return null;
             }
             var named = FindSheet(workbook, Bridge.ReadSheetSetting(SettingsRows(workbook)));
+            if (named != null && !Bridge.ShouldHandle(named.Name, null))
+            {
+                problem = "Ayarlar'daki Sayfa \"" + named.Name + "\" bir veri sayfası değil";
+                return null;
+            }
             if (named != null) return named;
             var sheet = (object)app.ActiveSheet as Excel.Worksheet;
             if (sheet == null)

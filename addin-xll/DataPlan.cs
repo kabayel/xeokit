@@ -83,6 +83,30 @@ namespace KTechAddons
         public List<KeyValuePair<string, string>> Missing;   // key attribute, value found in no model
     }
 
+    // Consecutive sheet rows of one column written with one Value2 array: Values[i] goes to row FirstRow + i.
+    public sealed class WriteRun
+    {
+        public int FirstRow;
+        public object[] Values;
+    }
+
+    // The page's "attributes" answer: the chosen attribute names, each row's values aligned with them, the
+    // (component, attribute) pairs left out of a sum and the sheet rows no component matched.
+    public sealed class FetchAnswer
+    {
+        public List<string> Names = new List<string>();
+        public List<FetchedRow> Rows = new List<FetchedRow>();
+        public int Skipped;
+        public List<int> UnmatchedRows = new List<int>();
+    }
+
+    // The page's "checked" answer: how many rows were checked and the rows with values found in no model (Keys unset).
+    public sealed class CheckAnswer
+    {
+        public int Total;
+        public List<ReportRow> Rows = new List<ReportRow>();
+    }
+
     public static class DataPlan
     {
         // Index of the Color column (header canon COLOR, or RENK, the Turkish header); -1 when there is none.
@@ -308,6 +332,179 @@ namespace KTechAddons
             }
             line[keyOrder.Count + 1] = r.Missing == null ? "" : string.Join("; ", r.Missing.Select(m => m.Key + ": " + m.Value));
             return line;
+        }
+
+        // Sheet rows of `count` rows from `first` that are hidden, read a block at a time like FillsByBlocks: read(row, rows)
+        // answers true (all hidden), false (none) or null (mixed); a mixed block is halved, a single row answering null is
+        // visible.
+        public static HashSet<int> HiddenRows(int first, int count, int chunk, Func<int, int, bool?> read)
+        {
+            var hidden = new HashSet<int>();
+            chunk = Math.Max(1, chunk);
+            for (int start = 0; start < count; start += chunk) Hidden(hidden, first + start, Math.Min(chunk, count - start), read);
+            return hidden;
+        }
+
+        static void Hidden(HashSet<int> hidden, int row, int rows, Func<int, int, bool?> read)
+        {
+            var h = read(row, rows);
+            if (h == null && rows > 1)
+            {
+                int half = rows / 2;
+                Hidden(hidden, row, half, read);
+                Hidden(hidden, row + half, rows - half, read);
+                return;
+            }
+            if (h == true) for (int i = 0; i < rows; i++) hidden.Add(row + i);
+        }
+
+        // The cells of one column as runs of consecutive rows, ascending; when a row comes twice the last value wins.
+        public static List<WriteRun> WriteRuns(IList<CellWrite> cells)
+        {
+            var byRow = new SortedDictionary<int, object>();
+            foreach (var c in cells) byRow[c.Row] = c.Value;
+            var runs = new List<WriteRun>();
+            var values = new List<object>();
+            int first = 0, last = 0;
+            foreach (var kv in byRow)
+            {
+                if (values.Count > 0 && kv.Key != last + 1)
+                {
+                    runs.Add(new WriteRun { FirstRow = first, Values = values.ToArray() });
+                    values.Clear();
+                }
+                if (values.Count == 0) first = kv.Key;
+                values.Add(kv.Value);
+                last = kv.Key;
+            }
+            if (values.Count > 0) runs.Add(new WriteRun { FirstRow = first, Values = values.ToArray() });
+            return runs;
+        }
+
+        // Sheet rows that get at least one cell written.
+        public static int UpdatedRows(WritePlan plan) =>
+            plan.Columns.SelectMany(c => c.Cells.Select(x => x.Row)).Distinct().Count();
+
+        // Text for a Value2 write that Excel keeps as the same text: a leading apostrophe (Excel's text prefix, not part of
+        // the value) when Excel would otherwise read it as a formula (=, +, -, @), a number or date (digits with only
+        // separators, signs, % and an exponent e), or a truth value.  Dates spelled with month names are not caught.
+        public static string ExcelText(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            char c = s[0];
+            bool formula = c == '=' || c == '+' || c == '-' || c == '@';
+            var t = s.Trim();
+            bool numeric = t.Any(char.IsDigit) && t.All(ch => char.IsDigit(ch) || " .,/:-+%()eE".IndexOf(ch) >= 0);
+            var u = t.ToUpperInvariant();
+            bool truth = u == "TRUE" || u == "FALSE" || u == "DOĞRU" || u == "YANLIŞ";
+            return formula || numeric || truth ? "'" + s : s;
+        }
+
+        // Hyperlink target of a cell in column A: 'Sheet name'!A7, an apostrophe in the name doubled.
+        public static string SheetLink(string sheet, int row) =>
+            "'" + (sheet ?? "").Replace("'", "''") + "'!A" + row.ToString(CultureInfo.InvariantCulture);
+
+        // The overwrite question of the attribute write (spec E2 step 5).
+        public static string WritePrompt(int cells, int overwrites) =>
+            cells.ToString(CultureInfo.InvariantCulture) + " hücre yazılacak; " + overwrites.ToString(CultureInfo.InvariantCulture)
+            + " dolu hücrenin üzerine yazılacak. Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)";
+
+        // Status after the write: "N satır güncellendi", plus the unmatched rows and the skipped values when not zero.
+        public static string FetchStatus(int updatedRows, int unmatchedRows, int skipped)
+        {
+            var parts = new List<string> { updatedRows.ToString(CultureInfo.InvariantCulture) + " satır güncellendi" };
+            if (unmatchedRows > 0) parts.Add(unmatchedRows.ToString(CultureInfo.InvariantCulture) + " satır modelde bulunamadı");
+            if (skipped > 0) parts.Add(skipped.ToString(CultureInfo.InvariantCulture) + " bileşende sayı yoktu");
+            return string.Join(", ", parts);
+        }
+
+        // { columns: [{ name, mode }], rows: [{ row, values }], skipped, unmatchedRows: [row] } as JavaScriptSerializer gives
+        // it (objects are dictionaries, arrays object[], numbers int / long / decimal).  Values become double, string or null;
+        // rows without a usable row number are left out.
+        public static FetchAnswer ParseAttributes(IDictionary<string, object> message)
+        {
+            var answer = new FetchAnswer();
+            if (message == null) return answer;
+            foreach (var item in Items(message, "columns"))
+            {
+                var col = item as IDictionary<string, object>;
+                object name;
+                answer.Names.Add(col != null && col.TryGetValue("name", out name) ? Convert.ToString(name, CultureInfo.InvariantCulture) ?? "" : "");
+            }
+            foreach (var item in Items(message, "rows"))
+            {
+                var r = item as IDictionary<string, object>;
+                object rowValue;
+                int? row = r != null && r.TryGetValue("row", out rowValue) ? Int(rowValue) : null;
+                if (row == null) continue;
+                var values = Items(r, "values").Select(JsonCell).ToArray();
+                answer.Rows.Add(new FetchedRow { Row = row.Value, Values = values });
+            }
+            object skipped;
+            answer.Skipped = message.TryGetValue("skipped", out skipped) ? Int(skipped) ?? 0 : 0;
+            foreach (var item in Items(message, "unmatchedRows"))
+            {
+                var row = Int(item);
+                if (row != null) answer.UnmatchedRows.Add(row.Value);
+            }
+            return answer;
+        }
+
+        // { total, rows: [{ row, missing: [{ attr, value }] }] } -> the rows in sheet order (Keys left for the caller).
+        public static CheckAnswer ParseChecked(IDictionary<string, object> message)
+        {
+            var answer = new CheckAnswer();
+            if (message == null) return answer;
+            object total;
+            answer.Total = message.TryGetValue("total", out total) ? Int(total) ?? 0 : 0;
+            foreach (var item in Items(message, "rows"))
+            {
+                var r = item as IDictionary<string, object>;
+                object rowValue;
+                int? row = r != null && r.TryGetValue("row", out rowValue) ? Int(rowValue) : null;
+                if (row == null) continue;
+                var missing = new List<KeyValuePair<string, string>>();
+                foreach (var m in Items(r, "missing"))
+                {
+                    var d = m as IDictionary<string, object>;
+                    if (d == null) continue;
+                    object attr, value;
+                    d.TryGetValue("attr", out attr);
+                    d.TryGetValue("value", out value);
+                    missing.Add(new KeyValuePair<string, string>(Convert.ToString(attr, CultureInfo.InvariantCulture) ?? "",
+                        Convert.ToString(value, CultureInfo.InvariantCulture) ?? ""));
+                }
+                answer.Rows.Add(new ReportRow { Row = row.Value, Missing = missing });
+            }
+            answer.Rows.Sort((a, b) => a.Row.CompareTo(b.Row));
+            return answer;
+        }
+
+        static object[] Items(IDictionary<string, object> d, string name)
+        {
+            object v;
+            return d != null && d.TryGetValue(name, out v) && v is object[] ? (object[])v : new object[0];
+        }
+
+        static bool IsNumber(object v) =>
+            v is int || v is long || v is decimal || v is double || v is float || v is short || v is byte;
+
+        static int? Int(object v)
+        {
+            if (!IsNumber(v)) return null;
+            var d = Convert.ToDouble(v, CultureInfo.InvariantCulture);
+            if (d < int.MinValue || d > int.MaxValue || d != Math.Floor(d)) return null;
+            return (int)d;
+        }
+
+        // A JSON value as a cell value: numbers as double, text as is, true/false as text, anything else nothing.
+        static object JsonCell(object v)
+        {
+            if (v == null) return null;
+            if (IsNumber(v)) return Convert.ToDouble(v, CultureInfo.InvariantCulture);
+            if (v is string) return v;
+            if (v is bool) return (bool)v ? "true" : "false";
+            return null;
         }
 
         public static bool IsNewerVersion(string latest, string current)

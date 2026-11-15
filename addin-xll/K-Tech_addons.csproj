@@ -39,6 +39,7 @@
   <ItemGroup>
     <Compile Include="AddIn.cs" />
     <Compile Include="Bridge.cs" />
+    <Compile Include="DataCommands.cs" />
     <Compile Include="DataPlan.cs" />
     <Compile Include="ExcelLink.cs" />
     <Compile Include="KeyAttributes.cs" />

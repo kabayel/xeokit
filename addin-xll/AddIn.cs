@@ -28,6 +28,8 @@ namespace KTechAddons
         static Action<string[], string[]> onReady;
         static Action<string> onPicked;
         static Action<string> onColorized;
+        static Action<string> onAttributes;
+        static Action<string> onChecked;
         static Action<string> onCancelled;
         static PendingRun pending;          // a ribbon request waiting for the page's "ready" (the latest one only)
 
@@ -167,10 +169,16 @@ namespace KTechAddons
                 onPicked = json => Guard("picked", () =>
                     ExcelAsyncUtil.QueueAsMacro(() => Guard("picked", () => current.OnPicked(json))));
                 onColorized = json => Guard("colorized", () => current.OnColorized(json));
+                onAttributes = json => Guard("attributes", () =>
+                    ExcelAsyncUtil.QueueAsMacro(() => Guard("attributes", () => current.OnAttributes(json))));
+                onChecked = json => Guard("checked", () =>
+                    ExcelAsyncUtil.QueueAsMacro(() => Guard("checked", () => current.OnChecked(json))));
                 onCancelled = json => Guard("cancelled", () => Log.Write("page cancelled " + json));
                 pane.Ready += onReady;
                 pane.Picked += onPicked;
                 pane.Colorized += onColorized;
+                pane.Attributes += onAttributes;
+                pane.Checked += onChecked;
                 pane.Cancelled += onCancelled;
                 // Show() has started the navigation by the time this runs, so the pane knows its server address.
                 ExcelAsyncUtil.QueueAsMacro(() => Guard("keys", () =>
@@ -187,6 +195,8 @@ namespace KTechAddons
                 linkedPane.Ready -= onReady;
                 linkedPane.Picked -= onPicked;
                 linkedPane.Colorized -= onColorized;
+                linkedPane.Attributes -= onAttributes;
+                linkedPane.Checked -= onChecked;
                 linkedPane.Cancelled -= onCancelled;
             }
             linkedPane = null;
@@ -195,6 +205,8 @@ namespace KTechAddons
             onReady = null;
             onPicked = null;
             onColorized = null;
+            onAttributes = null;
+            onChecked = null;
             onCancelled = null;
         }
 
