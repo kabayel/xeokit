@@ -20,10 +20,23 @@ namespace KTechAddons
         static Excel.AppEvents_SheetSelectionChangeEventHandler onSelectionChange;
         static Excel.AppEvents_WorkbookActivateEventHandler onWorkbookActivate;
         static Excel.AppEvents_WorkbookOpenEventHandler onWorkbookOpen;
+        static Excel.AppEvents_SheetChangeEventHandler onSheetChange;
+        static Excel.AppEvents_SheetCalculateEventHandler onSheetCalculate;
+        static Excel.AppEvents_WorkbookBeforeCloseEventHandler onWorkbookBeforeClose;
         static ExcelLink link;              // bound to the current pane
         static ViewerPane linkedPane;
-        static Action<string[]> onReady;
+        static Action<string[], string[]> onReady;
         static Action<string> onPicked;
+        static Action<string> onColorized;
+        static Action<string> onCancelled;
+        static PendingRun pending;          // a ribbon request waiting for the page's "ready" (the latest one only)
+
+        sealed class PendingRun
+        {
+            public string Feature;
+            public Action<ExcelLink> Action;
+            public ViewerPane Pane;
+        }
         // Workbooks (FullName, or Name while unsaved) whose Ayarlar sheet has opened the pane once in this Excel session.
         static readonly HashSet<string> autoShown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -62,9 +75,16 @@ namespace KTechAddons
             onSelectionChange = (sh, target) => Guard("selection", () => link?.OnSelectionChange(sh as Excel.Worksheet, target));
             onWorkbookActivate = wb => Guard("workbook", () => OnWorkbook(wb));
             onWorkbookOpen = wb => Guard("workbook", () => OnWorkbook(wb));
+            // The sheet cache: an edit drops the sheet's values (its version moves on), a recalculation only forgets them.
+            onSheetChange = (sh, target) => Guard("sheet change", () => link?.OnSheetChanged(sh as Excel.Worksheet));
+            onSheetCalculate = sh => Guard("sheet calculate", () => link?.OnSheetCalculated(sh as Excel.Worksheet));
+            onWorkbookBeforeClose = (Excel.Workbook wb, ref bool cancel) => Guard("workbook close", () => link?.OnWorkbookClosing(wb));
             app.SheetSelectionChange += onSelectionChange;
             app.WorkbookActivate += onWorkbookActivate;
             app.WorkbookOpen += onWorkbookOpen;
+            app.SheetChange += onSheetChange;
+            app.SheetCalculate += onSheetCalculate;
+            app.WorkbookBeforeClose += onWorkbookBeforeClose;
         }
 
         static void UnsubscribeExcel()
@@ -73,9 +93,15 @@ namespace KTechAddons
             if (onSelectionChange != null) app.SheetSelectionChange -= onSelectionChange;
             if (onWorkbookActivate != null) app.WorkbookActivate -= onWorkbookActivate;
             if (onWorkbookOpen != null) app.WorkbookOpen -= onWorkbookOpen;
+            if (onSheetChange != null) app.SheetChange -= onSheetChange;
+            if (onSheetCalculate != null) app.SheetCalculate -= onSheetCalculate;
+            if (onWorkbookBeforeClose != null) app.WorkbookBeforeClose -= onWorkbookBeforeClose;
             onSelectionChange = null;
             onWorkbookActivate = null;
             onWorkbookOpen = null;
+            onSheetChange = null;
+            onSheetCalculate = null;
+            onWorkbookBeforeClose = null;
         }
 
         // WorkbookOpen / WorkbookActivate of a workbook with an "Ayarlar" sheet.  The window of a newly opened file becomes
@@ -112,7 +138,7 @@ namespace KTechAddons
             PaneHost.ShowAt(url);
         }
 
-        static string WorkbookKey(Excel.Workbook wb) => string.IsNullOrEmpty(wb.Path) ? wb.Name : wb.FullName;
+        internal static string WorkbookKey(Excel.Workbook wb) => string.IsNullOrEmpty(wb.Path) ? wb.Name : wb.FullName;
 
         static Excel.Workbook ActiveWorkbook()
         {
@@ -137,11 +163,15 @@ namespace KTechAddons
                 var current = new ExcelLink(app, pane);
                 link = current;
                 linkedPane = pane;
-                onReady = keys => Guard("ready", () => OnReady(current, pane, keys));
+                onReady = (keys, features) => Guard("ready", () => OnReady(current, pane, keys));
                 onPicked = json => Guard("picked", () =>
                     ExcelAsyncUtil.QueueAsMacro(() => Guard("picked", () => current.OnPicked(json))));
+                onColorized = json => Guard("colorized", () => current.OnColorized(json));
+                onCancelled = json => Guard("cancelled", () => Log.Write("page cancelled " + json));
                 pane.Ready += onReady;
                 pane.Picked += onPicked;
+                pane.Colorized += onColorized;
+                pane.Cancelled += onCancelled;
                 // Show() has started the navigation by the time this runs, so the pane knows its server address.
                 ExcelAsyncUtil.QueueAsMacro(() => Guard("keys", () =>
                 {
@@ -156,24 +186,82 @@ namespace KTechAddons
             {
                 linkedPane.Ready -= onReady;
                 linkedPane.Picked -= onPicked;
+                linkedPane.Colorized -= onColorized;
+                linkedPane.Cancelled -= onCancelled;
             }
             linkedPane = null;
             link = null;
+            pending = null;
             onReady = null;
             onPicked = null;
+            onColorized = null;
+            onCancelled = null;
         }
 
-        // The page is up: take its key list (or ask the server), then send the current selection.  Excel is reached
-        // through a queued macro, because Excel may be busy (cell edit mode) when the page's message arrives.
+        // The page is up: take its key list (or ask the server), then send the current selection and run the ribbon request
+        // that waited for the page.  Excel is reached through a queued macro, because Excel may be busy (cell edit mode)
+        // when the page's message arrives.
         static void OnReady(ExcelLink current, ViewerPane pane, string[] keys)
         {
+            Action go = () =>
+            {
+                current.OnReady();
+                RunPending(current, pane);
+            };
             if (KeyAttributes.FromReady(keys))
             {
-                ExcelAsyncUtil.QueueAsMacro(() => Guard("ready", current.OnReady));
+                ExcelAsyncUtil.QueueAsMacro(() => Guard("ready", go));
                 return;
             }
             KeyAttributes.LoadFromServerAsync(pane.ServerUrl).ContinueWith(t =>
-                ExcelAsyncUtil.QueueAsMacro(() => Guard("ready", current.OnReady)));
+                ExcelAsyncUtil.QueueAsMacro(() => Guard("ready", go)));
+        }
+
+        // A "Model verisi" button: shows the pane when it is not shown in the active window, waits for the page's "ready"
+        // once (a later press replaces a request still waiting), checks that the page offers `feature` (null: no check) and
+        // runs `action` as a macro.
+        internal static void RunOnPage(string feature, Action<ExcelLink> action)
+        {
+            var what = feature ?? "page";
+            Guard(what, () =>
+            {
+                if (!PaneHost.IsVisibleHere) PaneHost.Show();
+                var pane = PaneHost.Pane;
+                var current = link;
+                if (pane == null || current == null || !ReferenceEquals(linkedPane, pane))
+                {
+                    Log.Write(what + " skipped: no pane");   // e.g. the user cancelled the server address
+                    return;
+                }
+                if (pane.IsPageReady)
+                {
+                    pending = null;
+                    Run(feature, action, current, pane);
+                    return;
+                }
+                pending = new PendingRun { Feature = feature, Action = action, Pane = pane };
+                Log.Write(what + " waits for the page");
+            });
+        }
+
+        static void RunPending(ExcelLink current, ViewerPane pane)
+        {
+            var p = pending;
+            if (p == null || !ReferenceEquals(p.Pane, pane)) return;
+            pending = null;
+            Run(p.Feature, p.Action, current, pane);
+        }
+
+        static void Run(string feature, Action<ExcelLink> action, ExcelLink current, ViewerPane pane)
+        {
+            if (feature != null && !pane.Supports(feature))
+            {
+                pane.ShowStatus("Sunucu bu özelliği desteklemiyor: sunucuyu güncelleyin.");
+                Log.Write(feature + " not supported by the page");
+                return;
+            }
+            var what = feature ?? "page";
+            ExcelAsyncUtil.QueueAsMacro(() => Guard(what, () => action(current)));
         }
 
         // Runs an event handler body; nothing may escape into Excel.
@@ -245,6 +333,23 @@ namespace KTechAddons
 
             // Opens the pane in the active window at `url`; never asks the user.
             public static void ShowAt(string url) => Show(url);
+
+            // True when the pane exists and is shown in the active window.
+            public static bool IsVisibleHere
+            {
+                get
+                {
+                    try
+                    {
+                        return taskPane != null && taskPane.Visible && IsOnActiveWindow();
+                    }
+                    catch (Exception ex)
+                    {
+                        Stale(ex);
+                        return false;
+                    }
+                }
+            }
 
             // True when the pane exists and is shown (in whichever window it belongs to).
             public static bool IsVisible

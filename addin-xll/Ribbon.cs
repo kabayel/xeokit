@@ -1,4 +1,5 @@
-// Ribbon tab "Model": show/hide the viewer pane, set the server address, show the add-in version.
+// Ribbon tab "Model": show/hide the viewer pane, set the server address, show the add-in version, and the "Model verisi"
+// group (colour from the Color column, uncolour, fetch, unmatched rows, clear the selection, key columns).
 using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -20,6 +21,14 @@ namespace KTechAddons
           <button id=""btnServer"" label=""Sunucu adresi…"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnServer"" />
           <button id=""btnAbout"" label=""Sürüm"" size=""large"" imageMso=""Info"" onAction=""OnAbout"" />
         </group>
+        <group id=""grpData"" label=""Model verisi"">
+          <button id=""btnColorize"" label=""Renklendir"" size=""large"" imageMso=""FormatPainter"" onAction=""OnColorize"" />
+          <button id=""btnUncolor"" label=""Renkleri kaldır"" size=""large"" imageMso=""ClearFormats"" onAction=""OnUncolor"" />
+          <button id=""btnFetch"" label=""Modelden getir"" size=""large"" imageMso=""Refresh"" onAction=""OnFetch"" />
+          <button id=""btnCheck"" label=""Eşleşmeyenleri bul"" size=""large"" imageMso=""FindDialog"" onAction=""OnCheck"" />
+          <button id=""btnClear"" label=""Seçimi temizle"" size=""large"" imageMso=""ClearAll"" onAction=""OnClear"" />
+          <button id=""btnKeys"" label=""Anahtar sütunlar"" size=""large"" imageMso=""PropertySheet"" onAction=""OnKeys"" />
+        </group>
       </tab>
     </tabs>
   </ribbon>
@@ -30,6 +39,20 @@ namespace KTechAddons
         {
             AddIn.PaneHost.Toggle();
         }
+
+        // The data buttons open the pane when needed and run once the page is ready (AddIn.RunOnPage).
+        public void OnColorize(IRibbonControl c) => AddIn.RunOnPage("colorize", link => link.Colorize());
+
+        public void OnUncolor(IRibbonControl c) => AddIn.RunOnPage("colorize", link => link.Uncolor());
+
+        public void OnFetch(IRibbonControl c) => AddIn.RunOnPage("fetch", link => link.Fetch());
+
+        public void OnCheck(IRibbonControl c) => AddIn.RunOnPage("check", link => link.Check());
+
+        public void OnClear(IRibbonControl c) => AddIn.RunOnPage("clear", link => link.ClearSelection());
+
+        // The key list needs no page feature; the list is the page's (or the server's) once the page is ready.
+        public void OnKeys(IRibbonControl c) => AddIn.RunOnPage(null, link => link.ShowKeyColumns());
 
         public void OnAbout(IRibbonControl c)
         {

@@ -331,6 +331,61 @@ namespace KTechAddons.Tests
             // The report sheet is never data
             Check("ShouldHandle: the report sheet is never data", !Bridge.ShouldHandle("Eşleşmeyenler", null));
             Check("Bridge.ReportSheetName", Bridge.ReportSheetName == "Eşleşmeyenler");
+
+            RunSheetReading();
+        }
+
+        // KeyedRows, FillsByBlocks and CheckHeader (DataPlan.cs): what the add-in reads from a data sheet.
+        static void RunSheetReading()
+        {
+            // KeyedRows: values[0] is the header on sheet row 3
+            var values = new[] {
+                R("UID", "Color", "pipeline-reference", "UID"),
+                R("u1", "x", "", "dup"),
+                R("", "y", null, "only the 2nd UID column"),
+                R("UID", "Color", "pipeline-reference", "UID"),
+                R(42.0, null, "L1", null) };
+            var keyed = DataPlan.KeyedRows(values, 3, Keys);
+            Check("KeyedRows: rows with a key value, sheet row numbers, header repeat skipped",
+                keyed.Count == 2 && keyed[0].Row == 4 && keyed[1].Row == 7);
+            Check("KeyedRows: key spelling of the list, first column of a key, empty cells left out",
+                keyed[0].Keys.Count == 1 && keyed[0].Keys["UID"] == "u1");
+            Check("KeyedRows: numbers as text, several keys",
+                keyed[1].Keys.Count == 2 && keyed[1].Keys["UID"] == "42" && keyed[1].Keys["Pipeline Reference"] == "L1");
+            Check("KeyedRows: no key column", DataPlan.KeyedRows(new[] { R("A"), R("x") }, 1, Keys).Count == 0);
+            Check("KeyedRows: no values", DataPlan.KeyedRows(new object[0][], 1, Keys).Count == 0);
+
+            // FillsByBlocks: a fake column of fills (null = no fill); a block answers Mixed when its cells differ
+            var column = new int?[1000];
+            for (int i = 0; i < column.Length; i++) column[i] = i < 300 ? (int?)null : i < 650 ? 0x00B050 : i == 700 ? 255 : (int?)0xFFFF00;
+            int reads = 0;
+            Func<int, int, BlockFill> read = (offset, length) =>
+            {
+                reads++;
+                var first = column[offset];
+                for (int i = offset; i < offset + length; i++)
+                    if (column[i] != first) return new BlockFill { Mixed = true };
+                return new BlockFill { Color = first };
+            };
+            var fills = DataPlan.FillsByBlocks(column.Length, 256, read);
+            Check("FillsByBlocks: every cell gets its own fill", fills.Length == column.Length && fills.SequenceEqual(column));
+            Check("FillsByBlocks: far fewer reads than cells (" + reads + ")", reads > 0 && reads < 80);
+            reads = 0;
+            var uniform = DataPlan.FillsByBlocks(600, 256, (o, l) => { reads++; return new BlockFill { Color = 5 }; });
+            Check("FillsByBlocks: a uniform column takes one read per chunk", reads == 3 && uniform.All(f => f == 5));
+            var stubborn = DataPlan.FillsByBlocks(3, 256, (o, l) => new BlockFill { Mixed = true });
+            Check("FillsByBlocks: a single cell answering Mixed is no fill", stubborn.Length == 3 && stubborn.All(f => f == null));
+            reads = 0;
+            Check("FillsByBlocks: nothing to read", DataPlan.FillsByBlocks(0, 256, (o, l) => { reads++; return new BlockFill(); }).Length == 0 && reads == 0);
+
+            // CheckHeader
+            var check = DataPlan.CheckHeader(new object[] { "uid", null, "Color", " ", "UID" }, Keys);
+            Check("CheckHeader: non-empty cells in order, the first naming a key gets it",
+                check.Cells.Count == 3 && check.Cells[0].Key == "uid" && check.Cells[0].Value == "UID"
+                && check.Cells[1].Key == "Color" && check.Cells[1].Value == null && check.Cells[2].Value == null);
+            Check("CheckHeader: missing keys in list order", check.Missing.SequenceEqual(new[] { "Pipeline Reference", "Name" }));
+            var none = DataPlan.CheckHeader(new object[] { "A" }, new[] { "Name", "name", "" });
+            Check("CheckHeader: no match lists each missing key once", none.Missing.SequenceEqual(new[] { "Name" }) && none.Cells.Count == 1);
         }
     }
 }

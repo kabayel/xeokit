@@ -22,6 +22,27 @@ namespace KTechAddons
         public List<ColorRow> Rows = new List<ColorRow>();
     }
 
+    public sealed class KeyedRow
+    {
+        public int Row;                              // 1-based sheet row
+        public Dictionary<string, string> Keys;      // key attribute -> cell text (non-empty values only)
+    }
+
+    // The fill of a block of cells as Excel answers it: Mixed when the cells differ, else Color (BGR) or null for no fill.
+    public struct BlockFill
+    {
+        public bool Mixed;
+        public int? Color;
+    }
+
+    public sealed class HeaderCheck
+    {
+        // Every non-empty header cell: its text and the key attribute it names (null when it names none, or when an earlier
+        // cell already names the same key: only the first such column is used).
+        public List<KeyValuePair<string, string>> Cells = new List<KeyValuePair<string, string>>();
+        public List<string> Missing = new List<string>();   // key attributes no header cell names
+    }
+
     public struct RowSpan
     {
         public int First;    // 1-based sheet row
@@ -82,6 +103,82 @@ namespace KTechAddons
             if (oleColor == null) return "#ffffff";
             int c = oleColor.Value;
             return "#" + (c & 0xFF).ToString("x2") + ((c >> 8) & 0xFF).ToString("x2") + ((c >> 16) & 0xFF).ToString("x2");
+        }
+
+        // Rows of a used range's values (values[0] is the header, on sheet row usedRow) with at least one key value: the
+        // sheet row and its key cells as RowsFromRange gives them.  A repeat of the header row is skipped.
+        public static List<KeyedRow> KeyedRows(object[][] values, int usedRow, IList<string> keyAttributes)
+        {
+            var output = new List<KeyedRow>();
+            if (values == null || values.Length == 0) return output;
+            var header = values[0] ?? new object[0];
+            var cols = Bridge.KeyColumns(header, keyAttributes);
+            if (cols.Count == 0) return output;
+            var headerText = header.Select(Bridge.Text).ToArray();
+            for (int i = 1; i < values.Length; i++)
+            {
+                var row = values[i] ?? new object[0];
+                if (Bridge.IsHeaderRow(row, headerText)) continue;
+                Dictionary<string, string> keys = null;
+                foreach (var col in cols)
+                {
+                    var v = col.Index < row.Length ? Bridge.Text(row[col.Index]) : "";
+                    if (v == "") continue;
+                    if (keys == null) keys = new Dictionary<string, string>();
+                    keys[col.Key] = v;
+                }
+                if (keys != null) output.Add(new KeyedRow { Row = usedRow + i, Keys = keys });
+            }
+            return output;
+        }
+
+        // The fill of `count` consecutive cells (offsets 0 .. count-1), read a block at a time: chunks of `chunk` cells, and a
+        // chunk that answers Mixed is halved until its parts answer one fill (a single cell that still answers Mixed counts as
+        // no fill).  Colours come in runs, so this takes far fewer reads than one per cell.  read(offset, length).
+        public static int?[] FillsByBlocks(int count, int chunk, Func<int, int, BlockFill> read)
+        {
+            var fills = new int?[Math.Max(0, count)];
+            chunk = Math.Max(1, chunk);
+            for (int start = 0; start < count; start += chunk) Fill(fills, start, Math.Min(chunk, count - start), read);
+            return fills;
+        }
+
+        static void Fill(int?[] fills, int start, int length, Func<int, int, BlockFill> read)
+        {
+            var b = read(start, length);
+            if (b.Mixed && length > 1)
+            {
+                int half = length / 2;
+                Fill(fills, start, half, read);
+                Fill(fills, start + half, length - half, read);
+                return;
+            }
+            var color = b.Mixed ? null : b.Color;
+            for (int i = 0; i < length; i++) fills[start + i] = color;
+        }
+
+        // Which header cells name a key attribute (canon comparison, as Bridge.HasKeyColumn) and which keys none names.
+        public static HeaderCheck CheckHeader(object[] header, IList<string> keyAttributes)
+        {
+            var check = new HeaderCheck();
+            var h = header ?? new object[0];
+            var byIndex = Bridge.KeyColumns(h, keyAttributes).ToDictionary(c => c.Index, c => c.Key);
+            for (int i = 0; i < h.Length; i++)
+            {
+                var text = Bridge.Text(h[i]).Trim();
+                if (text.Length == 0) continue;
+                string key;
+                check.Cells.Add(new KeyValuePair<string, string>(text, byIndex.TryGetValue(i, out key) ? key : null));
+            }
+            var named = new HashSet<string>(byIndex.Values.Select(Bridge.Canon));
+            var seen = new HashSet<string>();
+            foreach (var k in keyAttributes ?? new string[0])
+            {
+                var c = Bridge.Canon(k);
+                if (c.Length == 0 || named.Contains(c) || !seen.Add(c)) continue;
+                check.Missing.Add(k);
+            }
+            return check;
         }
 
         // Rows by fill colour, in first-seen order.  The legend label is the Color cells' text when every row of the group
