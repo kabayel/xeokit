@@ -1,0 +1,440 @@
+// The attribute table dialog (#attrTable, ☰ in the "Öznitelikler" panel header): spec
+// docs/superpowers/specs/2026-11-15-attribute-table-design.md.  Two tabs:
+//   "Yüklü bileşenler"  one row per loaded component with attributes, one column per panel field ("Gösterilecek alanlar");
+//                       column filters (AND, Turkish case-insensitive substring), header sort (asc → desc → off), rows
+//                       select / fit in the model, "Süzülenleri seç", Excel export of the filtered + sorted rows.
+//   "Dizin"             the key attribute values of attribute-index.json (GET api/index/values, paged); a row click loads
+//                       the files holding that value.
+// The dialog does not cover the whole page: the model stays visible (and clickable) above it.  Only the visible rows are in
+// the DOM (fixed row height, a spacer, re-render on scroll).  Every text from the model or the server goes in by textContent.
+// The page hands its internals in through `ctx` (see installAttrTable).
+import { buildRows, filterRows, sortRows, visibleWindow } from "./attr-table.mjs";
+import { parseNumber, needsLoadConfirm } from "../addin/addin-logic.mjs";
+
+const TAB_KEY = "pyiviewcad.xkt.attrTable.tab";          // localStorage: the tab shown last ("loaded" | "index")
+const ROW_H = 22;                                          // px, fixed: the virtual list depends on it (CSS .at-row too)
+const FILTER_MS = 150;                                     // column filter debounce
+const SEARCH_MS = 300;                                     // index search debounce (a server request)
+const PAGE = 100;                                          // index rows per request ("Daha fazla" fetches the next page)
+const CHUNK = 500;                                         // components read per step while the table is built (a pause every ~40 ms)
+
+const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");    // 69 086
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * A fixed-row-height virtual grid inside `host` (an element that scrolls).  rows: [{ cells: string[] }] (not copied).
+ * opts: { filters: bool, sortable: bool, emptyText() -> string, onRowClick(index, event), onFilter(col, text),
+ *         onSort(col), rowClass(index) -> string, cellTitle(row, col) -> string }
+ */
+function virtualGrid(host, opts) {
+  const inner = el("div", "at-inner");
+  const head = el("div", "at-head");
+  const hrow = el("div", "at-hrow");
+  const frow = el("div", "at-frow");
+  const body = el("div", "at-body");
+  const box = el("div", "at-rows");
+  const empty = el("div", "at-empty");
+  head.append(hrow);
+  if (opts.filters) head.append(frow);
+  body.append(box);
+  inner.append(head, body, empty);
+  host.replaceChildren(inner);
+  let rows = [], heads = [], shown = "", frame = 0;
+
+  function setColumns(labels, minWidth = 110) {
+    inner.style.setProperty("--at-cols", `repeat(${labels.length}, minmax(${minWidth}px, 1fr))`);
+    inner.style.minWidth = labels.length * minWidth + "px";
+    heads = labels.map((label, i) => {
+      const h = el("div", "at-h");
+      h.append(el("span", "", label), el("span", "at-arrow"));
+      h.title = label;
+      if (opts.sortable) h.onclick = () => opts.onSort(i);
+      return h;
+    });
+    hrow.replaceChildren(...heads);
+    frow.replaceChildren(...labels.map((label, i) => {
+      const cell = el("div");
+      const input = el("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.placeholder = opts.filterPlaceholder || "";
+      input.addEventListener("input", () => opts.onFilter(i, input.value));
+      cell.append(input);
+      return cell;
+    }));
+  }
+  /** ▲ / ▼ on the sorted column (dir "asc" | "desc" | null). */
+  function setSort(col, dir) {
+    heads.forEach((h, i) => { h.lastChild.textContent = i === col && dir ? (dir === "asc" ? " ▲" : " ▼") : ""; });
+  }
+  function setRows(next) {
+    rows = next;
+    body.style.height = rows.length * ROW_H + "px";
+    empty.hidden = rows.length > 0;
+    empty.textContent = rows.length ? "" : (opts.emptyText ? opts.emptyText() : "");
+    render(true);
+  }
+  function render(force = false) {
+    const vh = Math.max(0, host.clientHeight - head.offsetHeight);
+    const { start, end } = visibleWindow(host.scrollTop, vh, ROW_H, rows.length);
+    const key = start + ":" + end;
+    if (!force && key === shown) return;
+    shown = key;
+    box.style.top = start * ROW_H + "px";
+    const out = [];
+    for (let i = start; i < end; i++) {
+      const r = rows[i];
+      const line = el("div", "at-row");
+      const extra = opts.rowClass ? opts.rowClass(i) : "";
+      if (extra) line.classList.add(extra);
+      line.dataset.i = String(i);
+      r.cells.forEach((v, c) => {
+        const cell = el("div", "", v);
+        const title = opts.cellTitle ? opts.cellTitle(r, c) : v;
+        if (title) cell.title = title;
+        line.append(cell);
+      });
+      out.push(line);
+    }
+    box.replaceChildren(...out);
+  }
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); };
+  host.addEventListener("scroll", schedule, { passive: true });
+  new ResizeObserver(schedule).observe(host);
+  box.addEventListener("mousedown", (e) => { if (e.shiftKey) e.preventDefault(); });   // a shift range, not a text selection
+  box.addEventListener("click", (e) => {
+    const line = e.target instanceof Element ? e.target.closest(".at-row") : null;
+    if (line) opts.onRowClick(Number(line.dataset.i), e);
+  });
+  const filterInputs = () => [...frow.querySelectorAll("input")];
+  return { setColumns, setSort, setRows, render, filterInputs, scrollTop: () => { host.scrollTop = 0; host.scrollLeft = 0; } };
+}
+
+/**
+ * ctx = { tx, status, toLogin, canon, scene, attributesOf(id), fields() -> [{ key, label }] (the panel's fields),
+ *   picked3d (Set), setSelection(ids), fitSelection() (into the part of the view the dialog leaves free), xlsxBlob, items (file id -> tree item), isLoaded(fileId),
+ *   loadBusy() -> bool (a load, a show request, a load question or an Excel data request is going on), loadFiles(ids) -> { done, total, cancelled } (ticks them in the tree, loads
+ *   with the progress box and its İptal), askLoad(n, bytes) -> Promise<bool>, confirmBytes, confirmFiles,
+ *   keyAttributes() -> [name], hasIndex (the XKT server's api/index/values is there), openFields() (the ⚙ dialog) }.
+ * Returns { open(), close(), isOpen(), selectionChanged(), fieldsChanged() }.
+ */
+export function installAttrTable(ctx) {
+  const { tx, status } = ctx;
+  const $ = (id) => document.getElementById(id);
+  const dlg = $("attrTable");
+  let tab = "loaded";
+  try { const saved = localStorage.getItem(TAB_KEY); if (saved === "loaded" || saved === "index") tab = saved; } catch { /* storage off */ }
+  if (!ctx.hasIndex) { tab = "loaded"; dlg.querySelector('[data-tab="index"]').hidden = true; }
+
+  // ---- "Yüklü bileşenler" ------------------------------------------------------------------------------------------
+  let scope = "all";                   // "all" | "selected" (a snapshot of picked3d taken when the table is built)
+  let columns = [], fieldsKey = "";
+  let base = [], sorted = [], view = [];   // the built rows; sorted by the sort column; filtered (what is shown)
+  let filters = [];
+  let sort = { col: -1, dir: null };
+  let built = false, building = false, buildToken = 0;
+  let anchorId = null;                 // the row last clicked without Shift: the start of a Shift range
+  let ownSelection = false;            // a selection made here (not "Seçim değişti")
+  let filterTimer = 0;
+
+  const grid = virtualGrid($("atGrid"), {
+    filters: true, sortable: true, filterPlaceholder: tx("Süz..."),
+    emptyText: () => (building ? tx("Hazırlanıyor...") : base.length ? tx("Süzgece uyan satır yok.")
+      : scope === "selected" ? tx("Seçili bileşen yok.") : tx("Yüklü bileşen yok.")),
+    rowClass: (i) => (ctx.picked3d.has(view[i].id) ? "sel" : ""),
+    onSort: (col) => {
+      if (sort.col !== col) sort = { col, dir: "asc" };
+      else sort = sort.dir === "asc" ? { col, dir: "desc" } : { col: -1, dir: null };
+      resort();
+    },
+    onFilter: (col, text) => {
+      filters[col] = text.trim();
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(applyView, FILTER_MS);
+    },
+    onRowClick: (i, e) => {
+      const row = view[i];
+      if (!row) return;
+      if (e.shiftKey && anchorId !== null) {
+        const a = view.findIndex((r) => r.id === anchorId);
+        if (a >= 0) {
+          const ids = new Set(e.ctrlKey || e.metaKey ? ctx.picked3d : []);
+          for (let k = Math.min(a, i); k <= Math.max(a, i); k++) ids.add(view[k].id);
+          select(ids, false);
+          return;
+        }
+      }
+      anchorId = row.id;
+      if (e.ctrlKey || e.metaKey) {
+        const ids = new Set(ctx.picked3d);
+        if (ids.has(row.id)) ids.delete(row.id); else ids.add(row.id);
+        select(ids, false);
+      } else select([row.id], true);
+    },
+  });
+
+  function select(ids, fit) {
+    ownSelection = true;
+    try { ctx.setSelection(ids); } finally { ownSelection = false; }
+    if (fit) ctx.fitSelection();
+    grid.render(true);
+  }
+  function setCount() {
+    $("atCount").textContent = building ? tx("Hazırlanıyor...")
+      : view.length === base.length ? tx("{n} satır", { n: fmt(base.length) })
+      : tx("{n} / {m} satır", { n: fmt(view.length), m: fmt(base.length) });
+  }
+  function applyView() {
+    clearTimeout(filterTimer);
+    view = filterRows(sorted, filters);
+    setCount();
+    grid.setRows(view);
+  }
+  function resort() {
+    sorted = sort.col < 0 ? base : sortRows(base, sort.col, sort.dir, parseNumber);
+    grid.setSort(sort.col, sort.dir);
+    applyView();
+  }
+  function hasValue(attrs) {
+    for (const k in attrs) { const v = attrs[k]; if (v !== "" && v != null) return true; }
+    return false;
+  }
+  function markStale(text) {
+    $("atStaleText").textContent = text + " — ";
+    $("atStale").hidden = false;
+  }
+  /** Reads the components into the value matrix in slices (the page stays responsive with ~70 000 of them).  The
+   *  filters and the sort stay when the columns did not change (Yenile, scope), else they are reset. */
+  async function build() {
+    const token = ++buildToken;
+    const fields = ctx.fields();
+    const key = JSON.stringify(fields.map((f) => [f.key, f.label]));
+    $("atStale").hidden = true;
+    building = true;
+    base = sorted = view = [];
+    setCount();
+    if (key !== fieldsKey) {
+      fieldsKey = key;
+      columns = fields.map((f) => f.label);
+      filters = columns.map(() => "");
+      sort = { col: -1, dir: null };
+      grid.setColumns(columns);
+      grid.setSort(-1, null);
+    }
+    grid.setRows([]);
+    const ids = scope === "selected" ? [...ctx.picked3d].filter((id) => ctx.scene.objects[id]) : Object.keys(ctx.scene.objects);
+    const rows = [];
+    let t0 = performance.now();
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const objects = [];
+      for (let k = i; k < Math.min(ids.length, i + CHUNK); k++) {
+        const attrs = ctx.attributesOf(ids[k]);
+        if (hasValue(attrs)) objects.push({ id: ids[k], attrs });
+      }
+      for (const r of buildRows(objects, fields, ctx.canon).rows) rows.push(r);
+      if (performance.now() - t0 > 40) {
+        await pause();
+        if (token !== buildToken) return;            // closed, or built again meanwhile
+        t0 = performance.now();
+      }
+    }
+    building = false;
+    built = true;
+    base = rows;
+    anchorId = null;
+    resort();
+  }
+  function clearLoaded() {
+    buildToken++;
+    building = built = false;
+    base = sorted = view = [];
+    grid.setRows([]);
+  }
+
+  for (const radio of dlg.querySelectorAll('input[name="atScope"]')) {
+    radio.onchange = () => { if (radio.checked) { scope = radio.value; build(); } };
+  }
+  $("atRefresh").onclick = () => build();
+  $("atFields").onclick = () => ctx.openFields();
+  $("atPickAll").onclick = () => {
+    if (!view.length) { status(tx("Seçilecek satır yok.")); return; }
+    select(view.map((r) => r.id), true);
+    status(tx("{n} bileşen seçildi.", { n: ctx.picked3d.size }));
+  };
+  const onModels = () => { if (!dlg.hidden && built) markStale(tx("Model değişti")); };
+  ctx.scene.on("modelLoaded", onModels);
+  ctx.scene.on("modelUnloaded", onModels);
+
+  // ---- "Dizin" -----------------------------------------------------------------------------------------------------
+  const idx = { rows: [], total: 0, token: 0, building: false, started: false, message: "" };
+  let searchTimer = 0;
+  let loadingFiles = false;
+  const idxGrid = virtualGrid($("atIdxGrid"), {
+    emptyText: () => idx.message || tx("Eşleşen değer yok."),
+    cellTitle: (row, col) => (col === 3 ? row.files.map((f) => f.path || f.name).join("\n") : row.cells[col]),
+    onRowClick: (i) => loadValue(idx.rows[i]),
+  });
+  idxGrid.setColumns([tx("Öznitelik"), tx("Değer"), tx("Dosya sayısı"), tx("Dosyalar")], 120);
+
+  function fillAttrs() {
+    const sel = $("atAttr");
+    if (sel.options.length) return;
+    for (const name of ctx.keyAttributes()) {
+      const o = el("option", "", name);
+      o.value = name;
+      sel.append(o);
+    }
+  }
+  function idxInfo() {
+    $("atIdxCount").textContent = !idx.rows.length && !idx.total ? ""
+      : tx("{n} / {m} değer", { n: fmt(idx.rows.length), m: fmt(idx.total) }) + (idx.building ? tx(" · dizin kuruluyor, sonuçlar eksik olabilir") : "");
+    $("atMore").hidden = idx.rows.length >= idx.total;
+  }
+  function search() {
+    clearTimeout(searchTimer);
+    idx.token++;
+    idx.rows = [];
+    idx.total = 0;
+    idx.message = "";
+    idxGrid.scrollTop();
+    idxGrid.setRows(idx.rows);
+    idxInfo();
+    fetchPage(0);
+  }
+  async function fetchPage(offset) {
+    const token = idx.token;
+    const p = new URLSearchParams({ attr: $("atAttr").value, q: $("atQ").value.trim(), exact: $("atExact").checked ? "1" : "0",
+                                    offset: String(offset), limit: String(PAGE) });
+    $("atMore").disabled = true;
+    $("atIdxMsg").textContent = tx("Aranıyor...");
+    let resp = null, body = null;
+    try {
+      resp = await fetch("api/index/values?" + p);
+      body = await resp.json().catch(() => null);
+    } catch { /* below */ }
+    if (token !== idx.token) return;                 // a newer search replaced this one
+    $("atMore").disabled = false;
+    $("atIdxMsg").textContent = "";
+    if (resp && resp.status === 401) { ctx.toLogin(); return; }
+    if (!resp || !resp.ok || !body || !Array.isArray(body.rows)) {
+      idx.message = !resp ? tx("Sunucuya ulaşılamadı.")
+        : resp.status === 503 ? tx("Öznitelik dizini hazırlanıyor, az sonra yeniden deneyin.")
+        : resp.status === 400 ? tx("Bu öznitelik dizinde yok.")
+        : tx("Dizin okunamadı: ") + ((body && body.error) || "HTTP " + resp.status);
+      idxGrid.setRows(idx.rows);
+      $("atIdxMsg").textContent = idx.rows.length ? idx.message : "";
+      return;
+    }
+    for (const r of body.rows) {
+      const files = Array.isArray(r.files) ? r.files : [];
+      idx.rows.push({ value: String(r.value), count: Number(r.count) || files.length, files, attr: String(body.attr ?? ""),
+                      cells: [String(body.attr ?? ""), String(r.value), String(r.count ?? files.length), files.map((f) => f.name).join(", ")] });
+    }
+    idx.total = Number(body.total) || 0;
+    idx.building = !!body.building;
+    idxGrid.setRows(idx.rows);
+    idxInfo();
+  }
+  async function loadValue(row) {
+    if (!row) return;
+    if (loadingFiles || ctx.loadBusy()) { status(tx("Başka bir yükleme sürüyor; bitince yeniden deneyin.")); return; }
+    const known = row.files.filter((f) => ctx.items.has(f.id));
+    if (!known.length) { status(tx("Bu değerin dosyaları dosya listesinde yok.")); return; }
+    const missing = known.map((f) => f.id).filter((id) => !ctx.isLoaded(id));
+    if (!missing.length) { status(tx("Bu değerin dosyaları zaten yüklü ({n} dosya).", { n: known.length })); return; }
+    const bytes = missing.reduce((s, id) => s + (ctx.items.get(id)?.bytes || 0), 0);
+    loadingFiles = true;
+    try {
+      if (needsLoadConfirm(missing.length, bytes, { maxFiles: ctx.confirmFiles, maxBytes: ctx.confirmBytes })) {
+        if (!(await ctx.askLoad(missing.length, bytes))) { status(tx("Yükleme iptal edildi.")); return; }
+        if (ctx.loadBusy()) { status(tx("Başka bir yükleme sürüyor; bitince yeniden deneyin.")); return; }   // began meanwhile
+      }
+      const loaded = await ctx.loadFiles(missing);
+      status(loaded.cancelled ? tx("Yükleme iptal edildi ({n}/{m} dosya).", { n: loaded.done, m: loaded.total })
+                              : tx("{n} dosya yüklendi", { n: loaded.done }));
+    } catch (e) {
+      status(tx("Dosyalar yüklenemedi: ") + (e && e.message || e));
+    } finally { loadingFiles = false; }
+  }
+  $("atAttr").onchange = search;
+  $("atExact").onchange = search;
+  $("atQ").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, SEARCH_MS); });
+  $("atQ").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+  $("atMore").onclick = () => fetchPage(idx.rows.length);
+
+  // ---- dialog ------------------------------------------------------------------------------------------------------
+  function showTab(next) {
+    tab = next;
+    try { localStorage.setItem(TAB_KEY, tab); } catch { /* storage off */ }
+    for (const b of dlg.querySelectorAll(".at-tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
+    $("atLoaded").hidden = tab !== "loaded";
+    $("atIndex").hidden = tab !== "index";
+    if (tab === "loaded") { if (!built && !building) build(); else { grid.render(true); } }
+    else {
+      fillAttrs();
+      if (!idx.started || (idx.message && !idx.rows.length)) { idx.started = true; search(); }   // first time, or after an error
+      else idxGrid.render(true);
+    }
+  }
+  for (const b of dlg.querySelectorAll(".at-tabs button")) b.onclick = () => showTab(b.dataset.tab);
+
+  async function exportRows() {
+    let rows, name;
+    if (tab === "loaded") {
+      if (!built) return;
+      rows = [columns, ...view.map((r) => r.cells)];
+      name = "oznitelikler.xlsx";
+    } else {
+      rows = [[tx("Öznitelik"), tx("Değer"), tx("Dosya sayısı"), tx("Dosyalar")],
+              ...idx.rows.map((r) => [r.attr, r.value, r.count, r.files.map((f) => f.name).join("; ")])];
+      name = "oznitelik-dizini.xlsx";
+    }
+    if (rows.length < 2) { status(tx("Aktarılacak satır yok.")); return; }
+    try {
+      const blob = await ctx.xlsxBlob({ sheets: [{ name: tab === "loaded" ? tx("Öznitelikler") : tx("Dizin"), rows }] });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      status(tx("{n} satır, {k} sütun indirildi.", { n: rows.length - 1, k: rows[0].length }));
+    } catch (e) { status(tx("Yazılamadı: ") + (e && e.message || e)); }
+  }
+  $("atExport").onclick = exportRows;
+
+  function open() {
+    if (!dlg.hidden) return;
+    dlg.hidden = false;
+    fieldsKey = "";                      // the column filters and the sort start empty on every open
+    for (const radio of dlg.querySelectorAll('input[name="atScope"]')) radio.checked = radio.value === scope;
+    built = false;
+    showTab(tab);
+  }
+  function close() {
+    dlg.hidden = true;
+    clearTimeout(filterTimer);
+    clearTimeout(searchTimer);
+    $("atStale").hidden = true;
+    clearLoaded();                       // the value matrix is built again on the next open
+  }
+  $("atClose").onclick = close;
+
+  return {
+    open, close,
+    isOpen: () => !dlg.hidden,
+    /** The model selection changed (any source): the highlighted rows follow; a snapshot of the selection is stale. */
+    selectionChanged() {
+      if (dlg.hidden || !built) return;
+      grid.render(true);
+      if (scope === "selected" && !ownSelection) markStale(tx("Seçim değişti"));
+    },
+    /** The panel fields changed (⚙): the columns follow. */
+    fieldsChanged() { if (!dlg.hidden && (built || building)) build(); },
+  };
+}

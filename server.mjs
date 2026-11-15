@@ -29,7 +29,7 @@ import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
 import { libFile, planFile } from "./db/static-file.mjs";
 import { createThrottle, clientAddress } from "./db/login-throttle.mjs";
-import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
+import { buildIndexAsync, indexUpToDate, findResponse, queryIndexValues, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith("--") ? [a.slice(2), all[i + 1]] : null).filter(Boolean));
@@ -813,6 +813,12 @@ function buildIndexAfterStart() {
   catch (e) { console.error("attribute index failed:", e.message || e); }
 }
 
+const fileInfo = (id) => {
+  const e = index.get(id);
+  const file = e && path.basename(e.full);
+  return e && { file, name: file.replace(/.xkt$/i, ""), bytes: e.bytes, path: e.rel };
+};
+
 // POST /api/find { rows: [{ header: cell, ... }] }: the model files containing the rows' key attribute values
 async function findFiles(req, res) {
   try {
@@ -827,6 +833,21 @@ async function findFiles(req, res) {
     };
     if (!attrIndex) return sendJson(res, 503, { error: "öznitelik dizini hazırlanıyor, az sonra yeniden deneyin" });
     sendJson(res, 200, { ...findResponse(attrIndex, rows, info), building: !!indexBuild });
+  } catch (e) {
+    sendJson(res, e.status || 500, { error: String(e.message || e) });
+  }
+}
+
+// GET /api/index/values?attr=&q=&exact=&offset=&limit=: one page of the values stored under a key attribute
+function indexValues(res, url) {
+  try {
+    if (!attrIndex) return sendJson(res, 503, { error: "öznitelik dizini hazırlanıyor, az sonra yeniden deneyin" });
+    const p = url.searchParams;
+    const page = queryIndexValues(attrIndex, {
+      attr: p.get("attr") ?? "", q: p.get("q") ?? "", exact: p.get("exact") === "1" || p.get("exact") === "true",
+      offset: p.get("offset") ?? 0, limit: p.get("limit") ?? 100,
+    }, fileInfo);
+    sendJson(res, 200, { ...page, building: !!indexBuild, builtAt: attrIndex.builtAt });
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
   }
@@ -986,6 +1007,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && route === "/api/logout") return logout(req, res);
     if (req.method === "POST" && route === "/api/share") return createShare(req, res, session);
     if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
+    if (req.method === "GET" && route === "/api/index/values") return indexValues(res, url);
     if (req.method === "POST" && route === "/api/settings") return saveSettings(req, res, session);
     if (req.method === "POST" && route === "/api/index/rebuild")
       return session.isAdmin ? rebuildIndex(res) : sendJson(res, 403, { error: "yönetici yetkisi gerekli" });
@@ -1028,6 +1050,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
   if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
+  if (req.method === "GET" && route === "/api/index/values") return indexValues(res, url);
   if (req.method === "POST" && route === "/api/index/rebuild") return rebuildIndex(res);
   if (req.method === "POST" && (route === "/api/settings" || route === "/api/updates"))
     return route === "/api/settings" ? saveSettings(req, res) : saveUpdates(req, res);

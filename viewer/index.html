@@ -199,6 +199,42 @@
   #bgDlg .row > span { flex: 1; }
   #bgDlg input[type=color] { width: 54px; height: 26px; padding: 0 2px; }
   #bgPreview { height: 54px; border-radius: 4px; border: 1px solid var(--line); margin-top: 6px; }
+  /* attribute table (☰ in the Öznitelikler panel): docked at the bottom, the model stays visible above it; below the
+     load box (25) and the load question (30), so a load started from it shows its progress and İptal */
+  #attrTable { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 24; box-sizing: border-box;
+               width: min(1180px, calc(100vw - 16px)); height: max(240px, min(54vh, 640px)); display: flex; flex-direction: column; gap: 5px;
+               background: var(--panel); color: var(--ink); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  #attrTable[hidden], #attrTable [hidden] { display: none !important; }   /* over the display of .at-pane, .at-bar ... */
+  #attrTable .at-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #attrTable .at-top h2 { margin: 0; font-size: 15px; color: var(--accent); }
+  #attrTable .x { background: none; border: 0; color: var(--ink); font-size: 18px; line-height: 1; cursor: pointer; padding: 0 4px; }
+  #attrTable .at-tabs { display: inline-flex; }
+  #attrTable .at-tabs button { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 3px 12px; }
+  #attrTable .at-tabs button:first-child { border-radius: 4px 0 0 4px; }
+  #attrTable .at-tabs button:last-child { border-radius: 0 4px 4px 0; }
+  #attrTable .at-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #attrTable .at-pane { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
+  #attrTable .at-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #attrTable .at-bar label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+  #attrTable .at-bar .grow { flex: 1; }
+  #attrTable #atQ { width: 220px; }
+  #attrTable .at-stale { background: rgba(255, 200, 60, .25); border-radius: 4px; padding: 2px 8px; }
+  #attrTable .at-grid { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 4px; position: relative; }
+  #attrTable .at-head { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+  #attrTable .at-hrow, #attrTable .at-frow, #attrTable .at-row { display: grid; grid-template-columns: var(--at-cols); }
+  #attrTable .at-h { padding: 3px 6px; font-weight: 600; color: var(--accent); cursor: pointer; user-select: none; white-space: nowrap;
+                     overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); }
+  #attrTable .at-h:hover { background: rgba(127, 180, 238, .2); }
+  #attrTable .at-frow > div { padding: 2px 3px; border-bottom: 1px solid var(--line); }
+  #attrTable .at-frow input { width: 100%; box-sizing: border-box; min-width: 0; padding: 2px 4px; }
+  #attrTable .at-body { position: relative; }
+  #attrTable .at-rows { position: absolute; left: 0; right: 0; }
+  #attrTable .at-row { height: 22px; cursor: pointer; }
+  #attrTable .at-row > div { box-sizing: border-box; padding: 0 6px; line-height: 21px; border-top: 1px solid var(--line); white-space: nowrap;
+                             overflow: hidden; text-overflow: ellipsis; }
+  #attrTable .at-row:hover { background: rgba(255, 200, 60, .25); }
+  #attrTable .at-row.sel { background: rgba(255, 212, 0, .45); }
+  #attrTable .at-empty { padding: 8px; color: var(--muted); }
   #menu { position: absolute; z-index: 30; background: var(--panel); color: var(--ink); border-radius: 5px; box-shadow: 0 3px 12px rgba(0,0,0,.45);
           padding: 3px 0; min-width: 190px; }
   #menu[hidden] { display: none; }
@@ -238,7 +274,7 @@
   </div>
 </div>
 <div id="right" class="box">
-  <h1>Öznitelikler <button class="x" id="closeRight" title="Gizle">×</button><button class="x" id="propsCfg" title="Öznitelik paneli ayarları: gösterilecek alanlar ve sıraları">⚙</button></h1>
+  <h1>Öznitelikler <button class="x" id="closeRight" title="Gizle">×</button><button class="x" id="propsCfg" title="Öznitelik paneli ayarları: gösterilecek alanlar ve sıraları">⚙</button><button class="x" id="attrTableBtn" title="Öznitelik listesi: yüklü bileşenlerin öznitelikleri tablo olarak, dizindeki değerler">☰</button></h1>
   <div class="body"><input type="text" id="propsFilter" placeholder="Süz..." autocomplete="off"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
 </div>
 <div id="mode" hidden></div>
@@ -307,6 +343,40 @@
   </div>
 </div>
 <div id="colorPop" hidden></div>
+<div id="attrTable" hidden>
+  <div class="at-top">
+    <h2>Öznitelik listesi</h2>
+    <span class="at-tabs"><button data-tab="loaded">Yüklü bileşenler</button><button data-tab="index">Dizin</button></span>
+    <span style="flex:1"></span>
+    <button id="atExport" title="Bu sekmedeki satırların tümünü (süzülmüş ve sıralanmış hâliyle) .xlsx olarak indir">Excel'e aktar</button>
+    <button class="x" id="atClose" title="Kapat">×</button>
+  </div>
+  <div class="at-pane" id="atLoaded">
+    <div class="at-bar">
+      <span>Kapsam:</span>
+      <label><input type="radio" name="atScope" value="all" checked> Tüm yüklü bileşenler</label>
+      <label><input type="radio" name="atScope" value="selected"> Yalnız seçili</label>
+      <span id="atCount" class="hint"></span>
+      <span class="grow"></span>
+      <button id="atPickAll" title="Süzülen satırların tümünün bileşenlerini modelde seç">Süzülenleri seç</button>
+      <button id="atFields" title="Sütunlar öznitelik panelinin gösterilecek alanlarıdır: ekleyin, çıkarın, sıralayın">⚙ Sütunlar</button>
+    </div>
+    <div class="at-stale" id="atStale" hidden><span id="atStaleText"></span><button id="atRefresh">Yenile</button></div>
+    <div class="hint">Satıra tıklayın: bileşen modelde seçilir ve gösterilir. Ctrl+tık ekler / çıkarır, Shift+tık aralık seçer. Başlığa tıklamak sıralar.</div>
+    <div class="at-grid" id="atGrid" translate="no"></div>
+  </div>
+  <div class="at-pane" id="atIndex" hidden>
+    <div class="at-bar">
+      <span>Öznitelik</span><select id="atAttr" translate="no"></select>
+      <input type="search" id="atQ" placeholder="Değer ara..." autocomplete="off">
+      <label><input type="checkbox" id="atExact"> yalnız tam eşleşme</label>
+      <span id="atIdxCount" class="hint"></span>
+    </div>
+    <div class="hint">Değerler dizindeki sadeleştirilmiş biçimdedir (büyük harf, tire ve boşluk yok). Bir satıra tıklayınca o değerin geçtiği dosyalar yüklenir.</div>
+    <div class="at-grid" id="atIdxGrid" translate="no"></div>
+    <div class="at-bar"><button id="atMore" hidden>Daha fazla</button><span id="atIdxMsg" class="hint"></span></div>
+  </div>
+</div>
 <div id="updDlg" hidden><div class="hd-box" id="updBox"></div></div>
 <div id="fetchDlg" hidden>
   <div class="hd-box">
@@ -393,9 +463,11 @@ import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";     
 import { ADDIN_ID, matchObjectsToRows, needsLoadConfirm } from "./addin/addin-logic.mjs";
 import { runQueue } from "./lib/load-queue.mjs";                                          // loadMany's queue: three at a time, cancellable
 import { installExcelData } from "./lib/excel-data.mjs";                                // Excel add-in: colour / fetch / check from sheet rows
+import { installAttrTable } from "./lib/attr-table-ui.mjs";                              // the attribute table dialog (☰ in the Öznitelikler panel)
 const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
 XKT.applyI18n();
-if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) for (const node of m.addedNodes) if (node.nodeType === 1) XKT.applyI18n(node); })
+// (data shown under translate="no", e.g. the attribute table's cells, is not translated: applyI18n skips it)
+if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) for (const node of m.addedNodes) if (node.nodeType === 1 && !node.closest('[translate="no"]')) XKT.applyI18n(node); })
   .observe(document.body, { childList: true, subtree: true });
 // Where the files come from: ?s=<id> (session of the local viewer server), else api/tree (the XKT viewer
 // server: a folder tree to pick files from), else models.json next to the page (the same tree written by the
@@ -519,20 +591,52 @@ const distanceControl = new DistanceMeasurementsMouseControl(distances, { pointe
 const angleControl = new AngleMeasurementsMouseControl(angles, { pointerLens: lens, snapping: true });
 
 const visibleAABB = () => scene.getAABB(scene.visibleObjectIds.length ? scene.visibleObjectIds : undefined);
-function fit(aabb) {
+function fit(aabb, done) {
   // an oblique direction: a long pipe run would be seen end-on otherwise
   const a = aabb || visibleAABB();
   const c = [(a[0] + a[3]) / 2, (a[1] + a[4]) / 2, (a[2] + a[5]) / 2];
   viewer.camera.look = c;
   viewer.camera.eye = [c[0] + 1, c[1] + 0.7, c[2] + 1];
   viewer.camera.up = [0, 1, 0];
-  viewer.cameraFlight.flyTo({ aabb: a, duration: 0.6 });
+  viewer.cameraFlight.flyTo({ aabb: a, duration: 0.6 }, done);
+}
+/** Fits `ids` into the part of the view above `cover` (an element docked over the lower part of the canvas: the
+ *  attribute table): the usual fit, then the camera backs off by (view height / free height) and moves down along its
+ *  up vector, so the components sit in the middle of the free part instead of behind the element. */
+function fitAbove(ids, cover) {
+  ids = [...ids].filter((id) => scene.objects[id]);
+  if (!ids.length) return;
+  fit(scene.getAABB(ids), () => {
+    const cr = $("view").getBoundingClientRect(), dr = cover.getBoundingClientRect();
+    const H = cr.height, free = Math.min(H, Math.max(0, dr.top - cr.top));
+    if (cover.hidden || free >= H * 0.95 || free < 80) return;      // nothing covered, or too little room above it
+    const cam = viewer.camera;
+    const k = H / free;
+    const f = viewDirection();
+    const d = math.dotVec3(cam.up, f);
+    const u = math.normalizeVec3([cam.up[0] - f[0] * d, cam.up[1] - f[1] * d, cam.up[2] - f[2] * d]);   // screen up
+    const look = [...cam.look];
+    const p5 = cam.projMatrix[5];                   // cot(vertical fov / 2), or 2 / (view height) in ortho
+    let eye = [...cam.eye], orthoScale, worldH;
+    if (cam.projection === "ortho") {
+      worldH = (2 / p5) * k;
+      orthoScale = cam.ortho.scale * k;
+    } else {
+      const dist = math.lenVec3(math.subVec3(look, cam.eye, math.vec3())) * k;
+      worldH = (2 * dist) / p5;
+      eye = look.map((v, i) => v - f[i] * dist);
+    }
+    const sh = ((H - free) / 2) * (worldH / H);     // canvas centre -> centre of the free part, in world units
+    viewer.cameraFlight.flyTo({ look: look.map((v, i) => v - u[i] * sh), eye: eye.map((v, i) => v - u[i] * sh), up: cam.up,
+                                duration: 0.3, ...(orthoScale ? { orthoScale } : {}) });
+  });
 }
 
 // ------------------------------------------------------------------------------------------ selection
 const picked3d = new Set();          // selected entity ids
 let xrayOthers = false;
 let excelData = null;                // Excel data requests (lib/excel-data.mjs), set in add-in mode once the page is ready
+let attrTable = null;                // the attribute table dialog (lib/attr-table-ui.mjs), set once the file list exists
 
 /** How the selection looks: normally yellow; with "x-ray the others" on, the selected components are not painted
  *  yellow but come out of the transparency with their own colours while the rest stay transparent.  While an Excel
@@ -555,6 +659,7 @@ function setSelection(ids, { fromAddin = false } = {}) {
   for (const id of ids) if (scene.objects[id]) picked3d.add(id);
   showSelection();
   showProperties();
+  if (attrTable) attrTable.selectionChanged();
   if (addinMode && !fromAddin && picked3d.size) addinPicked();     // the user's own selection goes back to Excel
 }
 function toggleSelect(entity, add) {
@@ -1207,6 +1312,7 @@ $("propsCfg").onclick = () => openFieldDialog({
     }
     panelSettings = clean;
     showProperties();
+    if (attrTable) attrTable.fieldsChanged();      // its columns are these fields
     return settingsApi ? tx("Sunucuya kaydedildi: herkes bu alanları görür.") : tx("Kaydedildi (bu tarayıcıda).");
   },
   reset: () => normalizeFields(PANEL_DEFAULTS, PANEL_DEFAULTS),
@@ -1375,6 +1481,7 @@ function addinPicked() {
 // A data request of the Excel add-in (lib/excel-data.mjs: colorize, fetch, check) goes first: a show waits for its load
 // (excelData.busy()) and never closes its question; the data request waits for the show load in flight (showLoad).
 let showSeq = 0, showRunning = false, showQueued = null, showLoad = null;
+let tableLoad = null;                 // a load started from the attribute table's Dizin tab: shows and data requests wait for it
 async function showRows(rows) {
   showQueued = rows;
   showSeq++;
@@ -1383,7 +1490,11 @@ async function showRows(rows) {
   showRunning = true;
   try {
     while (showQueued) {
-      if (excelData) await excelData.busy();
+      for (;;) {                       // the Excel data request's load and the attribute table's load go first
+        if (excelData) await excelData.busy();
+        if (!tableLoad) break;
+        await tableLoad;
+      }
       const next = showQueued, mine = showSeq;
       showQueued = null;
       showLoad = showRowsNow(next, () => mine !== showSeq);
@@ -1552,6 +1663,7 @@ addEventListener("keydown", (e) => {
   if (!$("fetchDlg").hidden) { if (k === "escape" && excelData) excelData.cancelFetch(); return; }
   if (!hoverDlg.hidden) { if (k === "escape") hoverDlg.hidden = true; return; }
   if (!xlsDlg.hidden) { if (k === "escape") xlsDlg.hidden = true; return; }
+  if (attrTable && attrTable.isOpen() && k === "escape") { attrTable.close(); return; }   // not modal: the other keys still work
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undoHide(); return; }
   if (k === "?") { keysDlg.hidden = false; return; }
@@ -2536,6 +2648,32 @@ const folderBoxes = [];              // { box, ids }
 const mb = (b) => (b / 1048576 >= 1 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
 const collectIds = (node) => [...node.items.map((i) => i.id), ...node.folders.flatMap(collectIds)];
 const fileItem = (id) => ({ id, src: items.get(id).src || "api/xkt/" + id, name: items.get(id).name, bytes: items.get(id).bytes });
+attrTable = installAttrTable({
+  tx, status, toLogin, canon, scene, attributesOf, fields: () => panelSettings.fields, picked3d, setSelection, xlsxBlob,
+  fitSelection: () => fitAbove(picked3d, $("attrTable")),     // in the part of the view the table leaves free
+  items, isLoaded: (id) => models.has(id),
+  // one load at a time: not while another load, a show request, a load question or an Excel data request is going on
+  loadBusy: () => !$("loadBox").hidden || showRunning || !!confirmPending || !!tableLoad || !!(excelData && excelData.isBusy()),
+  loadFiles: async (ids) => {          // ticked in the tree like the other loads; -> { done, total, cancelled }
+    let release;
+    tableLoad = new Promise((resolve) => { release = resolve; });
+    try {
+      const wasEmpty = !models.size;
+      for (const id of ids) picked.add(id);
+      refreshChecks();
+      status(tx("{n} dosya yükleniyor...", { n: ids.length }));
+      const loaded = await loadMany(ids.map(fileItem));
+      untickUnloaded(ids);
+      summary();
+      buildTree();
+      if (wasEmpty && loaded.done) fit();          // the first model: show it
+      return loaded;
+    } finally { tableLoad = null; release(); }
+  },
+  askLoad: (n, bytes) => askLoad(n, bytes), confirmBytes: ADDIN_CONFIRM_BYTES, confirmFiles: ADDIN_CONFIRM_FILES,
+  keyAttributes: addinKeyAttributes, hasIndex: !!tree && !staticTree, openFields: () => $("propsCfg").click(),
+});
+$("attrTableBtn").onclick = () => (attrTable.isOpen() ? attrTable.close() : attrTable.open());
 
 /** Section box around the files `ids` (a file, or every file of a folder): the ones not loaded yet are ticked and
  *  loaded first (the loaded ones stay); then the box takes the space all their components fill. */
@@ -2824,7 +2962,7 @@ if (addinMode) {
     },
     askLoad: (n, bytes) => askLoad(n, bytes, "data"),
     closeQuestion: () => { if (confirmPending) confirmPending(false); },
-    showIdle: () => showLoad || Promise.resolve(),
+    showIdle: () => Promise.all([showLoad, tableLoad]),   // the show load and the attribute table's load in flight
     refreshAfterLoad: () => { summary(); buildTree(); },
     findStub: () => (q.get("stub") === "1" && window.__findStub) || null,
     keyAttributes: addinKeyAttributes,
