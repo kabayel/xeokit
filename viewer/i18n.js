@@ -494,13 +494,15 @@
     if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] === undefined ? m : vars[k]));
     return s;
   }
-  /** Translates `root` (default: the whole page) in place: text nodes, title, placeholder, aria-label, data-tip. */
+  /** Translates `root` (default: the whole page) in place: text nodes, title, placeholder, aria-label, data-tip.  Elements
+   *  under translate="no" (model or server data, e.g. the attribute table cells) are left as they are. */
   function applyI18n(root) {
     if (lang === "tr") return;
     const scope = root || document;
     const els = scope.querySelectorAll ? [scope, ...scope.querySelectorAll("*")] : [scope];
     for (const el of els) {
       if (el.nodeType !== 1 || el.tagName === "SCRIPT" || el.tagName === "STYLE") continue;
+      if (el.closest && el.closest("[translate=\"no\"]")) continue;
       for (const attr of ["title", "placeholder", "aria-label", "data-tip"]) {
         const v = el.getAttribute(attr);
         if (v) { const w = t(v); if (w !== v) el.setAttribute(attr, w); }

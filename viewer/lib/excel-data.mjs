@@ -29,7 +29,7 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 
  *  attributesOf(id), scene, reapplyColors(), setSelection(ids), showSelection(), refreshAfterLoad(), closeQuestion(),
  *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness), xrayOthersOff(),
  *  keyAttributes() -> [name] }.
- *  Returns { onMessage, features, busy, coloringXray(selectedSet), reapplyColoring(), cancelFetch() } (see below). */
+ *  Returns { onMessage, features, busy, isBusy, coloringXray(selectedSet), reapplyColoring(), cancelFetch() } (see below). */
 export function installExcelData(ctx) {
   const { post, status, tx, scene } = ctx;
 
@@ -72,6 +72,8 @@ export function installExcelData(ctx) {
   async function busy() {
     while (slot) await slot.done;
   }
+  /** True while a data request runs or waits (its load, its question or its dialog): other loads must not start. */
+  const isBusy = () => !!active || !!slot;
 
   // ---- find, load, match -------------------------------------------------------------------------------------------
   async function find(rows) {
@@ -412,5 +414,5 @@ export function installExcelData(ctx) {
     }
   }
 
-  return { onMessage, features: FEATURES, busy, coloringXray, reapplyColoring, cancelFetch };
+  return { onMessage, features: FEATURES, busy, isBusy, coloringXray, reapplyColoring, cancelFetch };
 }

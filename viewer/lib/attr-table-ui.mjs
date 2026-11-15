@@ -118,8 +118,8 @@ function virtualGrid(host, opts) {
 
 /**
  * ctx = { tx, status, toLogin, canon, scene, attributesOf(id), fields() -> [{ key, label }] (the panel's fields),
- *   picked3d (Set), setSelection(ids), fitSelection(), xlsxBlob, items (file id -> tree item), isLoaded(fileId),
- *   loadBusy() -> bool (a load is running), loadFiles(ids) -> { done, total, cancelled } (ticks them in the tree, loads
+ *   picked3d (Set), setSelection(ids), fitSelection() (into the part of the view the dialog leaves free), xlsxBlob, items (file id -> tree item), isLoaded(fileId),
+ *   loadBusy() -> bool (a load, a show request, a load question or an Excel data request is going on), loadFiles(ids) -> { done, total, cancelled } (ticks them in the tree, loads
  *   with the progress box and its İptal), askLoad(n, bytes) -> Promise<bool>, confirmBytes, confirmFiles,
  *   keyAttributes() -> [name], hasIndex (the XKT server's api/index/values is there), openFields() (the ⚙ dialog) }.
  * Returns { open(), close(), isOpen(), selectionChanged(), fieldsChanged() }.
@@ -272,7 +272,7 @@ export function installAttrTable(ctx) {
   ctx.scene.on("modelUnloaded", onModels);
 
   // ---- "Dizin" -----------------------------------------------------------------------------------------------------
-  const idx = { rows: [], total: 0, token: 0, building: false, started: false };
+  const idx = { rows: [], total: 0, token: 0, building: false, started: false, message: "" };
   let searchTimer = 0;
   let loadingFiles = false;
   const idxGrid = virtualGrid($("atIdxGrid"), {
@@ -351,8 +351,10 @@ export function installAttrTable(ctx) {
     const bytes = missing.reduce((s, id) => s + (ctx.items.get(id)?.bytes || 0), 0);
     loadingFiles = true;
     try {
-      if (needsLoadConfirm(missing.length, bytes, { maxFiles: ctx.confirmFiles, maxBytes: ctx.confirmBytes })
-          && !(await ctx.askLoad(missing.length, bytes))) { status(tx("Yükleme iptal edildi.")); return; }
+      if (needsLoadConfirm(missing.length, bytes, { maxFiles: ctx.confirmFiles, maxBytes: ctx.confirmBytes })) {
+        if (!(await ctx.askLoad(missing.length, bytes))) { status(tx("Yükleme iptal edildi.")); return; }
+        if (ctx.loadBusy()) { status(tx("Başka bir yükleme sürüyor; bitince yeniden deneyin.")); return; }   // began meanwhile
+      }
       const loaded = await ctx.loadFiles(missing);
       status(loaded.cancelled ? tx("Yükleme iptal edildi ({n}/{m} dosya).", { n: loaded.done, m: loaded.total })
                               : tx("{n} dosya yüklendi", { n: loaded.done }));
@@ -376,7 +378,8 @@ export function installAttrTable(ctx) {
     if (tab === "loaded") { if (!built && !building) build(); else { grid.render(true); } }
     else {
       fillAttrs();
-      if (!idx.started) { idx.started = true; search(); } else idxGrid.render(true);
+      if (!idx.started || (idx.message && !idx.rows.length)) { idx.started = true; search(); }   // first time, or after an error
+      else idxGrid.render(true);
     }
   }
   for (const b of dlg.querySelectorAll(".at-tabs button")) b.onclick = () => showTab(b.dataset.tab);
