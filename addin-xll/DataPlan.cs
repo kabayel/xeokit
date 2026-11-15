@@ -71,9 +71,9 @@ namespace KTechAddons
         public bool Filled;      // the cell is not empty now (writing it overwrites a value)
     }
 
-    // What the cached values cannot tell about a cell about to be written: it holds a formula (its result may read as ""),
-    // an error value (#N/A ... reads as "" in the cache), or a value the cache missed (Filled: the live value is not
-    // empty although UsedValues says it is, e.g. typed while EnableEvents was off or after a sheet-name swap).
+    // What the values PlanWrite planned on cannot tell about a cell about to be written: it holds a formula (its result may
+    // read as ""), an error value (#N/A ... reads as "" there), or a value they show as empty although the live Value2 is
+    // not (Filled; the safety net from the cached reads, kept now that the answered rows are read live).
     public struct CellState
     {
         public bool Formula;
@@ -229,8 +229,10 @@ namespace KTechAddons
 
         // Part of a used range's values, laid out as the whole range would be: values[0] is `header` (sheet row usedRow) and
         // values[r - usedRow] sheet row r.  Only the rows of `rowBlocks` below the header are read, and in them only the
-        // columns of `columnRuns` (0-based header indexes as (first, count), cut to the header); every other row is null, and
-        // a row read holds its cells up to the last column read (the others null).  The array ends at the last row read.
+        // columns of `columnRuns` (0-based header indexes as (first, count), cut to the header).  A row is allocated only when
+        // a cell read for it is not empty (null or ""; empty cells and the gap rows of a block stay a null row, which every
+        // reader takes as empty), and then holds its cells up to the last column read (the others null).  The array ends at
+        // the last row read.
         // read(sheet row, rows, first column index, columns) answers rows x columns cells: one call per block and column run.
         // KeyedRows (with readColumns), ColorRows and PlanWrite take the result like the whole range's values.
         public static object[][] SparseValues(object[] header, int usedRow, IList<RowSpan> rowBlocks, IList<RowSpan> columnRuns,
@@ -260,10 +262,16 @@ namespace KTechAddons
                     var cells = read(rows.First, rows.Count, cols.First, cols.Count) ?? new object[0][];
                     for (int i = 0; i < rows.Count && i < cells.Length; i++)
                     {
+                        var got = cells[i];
+                        if (got == null) continue;
                         int index = rows.First + i - usedRow;
-                        var line = values[index] ?? (values[index] = new object[width]);
-                        var got = cells[i] ?? new object[0];
-                        for (int j = 0; j < cols.Count && j < got.Length; j++) line[cols.First + j] = got[j];
+                        var line = values[index];
+                        for (int j = 0; j < cols.Count && j < got.Length; j++)
+                        {
+                            if (IsEmpty(got[j])) continue;   // a row stays null until it has a cell to hold (32-bit Excel: memory)
+                            if (line == null) line = values[index] = new object[width];
+                            line[cols.First + j] = got[j];
+                        }
                     }
                 }
             return values;
@@ -687,7 +695,7 @@ namespace KTechAddons
         }
 
         // The plan without the cells that hold a formula (E2 never overwrites a formula: ruling R9), counted in
-        // FormulaSkipped; a cell holding an error value without a formula, or a live value the cached values missed, is
+        // FormulaSkipped; a cell holding an error value without a formula, or a live value the planned values show as empty, is
         // filled, so writing it is an overwrite.
         // state(column, row): column as in ColumnWrite.Column, row the sheet row.  Columns left without cells are dropped.
         public static WritePlan GuardFormulas(WritePlan plan, Func<int, int, CellState> state)
@@ -716,7 +724,7 @@ namespace KTechAddons
         }
 
         // A planned cell's state from what Excel answers now: HasFormula and the live Value2 (null when not read).  Errors
-        // arrive as Int32 codes; any value other than null or "" means the cell is filled, whatever the cache said.
+        // arrive as Int32 codes; any value other than null or "" means the cell is filled, whatever the planned values said.
         public static CellState LiveState(bool formula, object value)
         {
             var text = value as string;

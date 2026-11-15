@@ -731,6 +731,17 @@ namespace KTechAddons.Tests
             var none = DataPlan.SparseValues(header, 3, new RowSpan[0], new[] { RS(0, 1) }, read);
             Check("SparseValues: no rows, no reads", none.Length == 1 && calls.Count == 0);
             Check("SparseValues: no columns, no reads", DataPlan.SparseValues(header, 3, new[] { RS(5, 2) }, new RowSpan[0], read).Length >= 1 && calls.Count == 0);
+            // empty cells (null, "") and gap rows allocate no row; a value in any column run does
+            Func<int, int, int, int, object[][]> mostlyEmpty = (row, rows, column, columns) =>
+                Enumerable.Range(row, rows).Select(r => Enumerable.Range(column, columns)
+                    .Select(c => r == 7 && c == 3 ? (object)"S-7" : r == 6 ? "" : null).ToArray()).ToArray();
+            var empties = DataPlan.SparseValues(header, 3, new[] { RS(4, 5) }, new[] { RS(0, 1), RS(3, 1) }, mostlyEmpty);
+            Check("SparseValues: empty rows stay null, a row with a value is allocated", empties.Length == 6
+                && empties[1] == null && empties[2] == null && empties[3] == null && empties[5] == null
+                && empties[4] != null && empties[4].Length == 4 && empties[4][0] == null && (string)empties[4][3] == "S-7");
+            var emptyKeyed = DataPlan.KeyedRows(empties, 3, new[] { "UID" }, null, new[] { 0, 3 });
+            Check("SparseValues + KeyedRows: null rows read as empty", emptyKeyed.Count == 1 && emptyKeyed[0].Row == 7
+                && emptyKeyed[0].Keys["UID"] == "S-7");
 
             // The same rows and keys as from the whole used range, and the Color cell text of ColorRows
             var keys = new[] { "Pipeline Reference", "Unique Spool", "UID" };

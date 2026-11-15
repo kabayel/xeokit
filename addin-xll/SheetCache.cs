@@ -1,5 +1,6 @@
-// Last values read from a worksheet's used range, so the readers of whole sheets (reverse lookup, colouring, fetch, report)
-// do not read up to 50 000 rows over COM again and again.  Pure logic, no Excel: the caller passes the read as a function.
+// Last values read from a worksheet's used range, so the readers of whole sheets (reverse lookup, the Eşleşmeyenleri bul
+// report) do not read up to 50 000 rows over COM again and again; the colouring and Modelden getir read only their rows and
+// use just Version (change detection).  Pure logic, no Excel: the caller passes the read as a function.
 using System;
 using System.Collections.Generic;
 
