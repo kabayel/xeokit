@@ -1328,7 +1328,7 @@ function openXlsDialog(ids) {
 // (postMessage / "message" events carrying JSON objects) instead of the parent window; see `webview` below.
 // ?addin=1&stub=1 takes the file lookup from window.__findStub(rows) (test/addin-harness.html; no server there).
 const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
-  "UniqueNumbers", "Test Company", "Montage Company"];
+  "UniqueNumbers", "Test Company", "Montage Company", "CWA"];
 let webview = null;                    // window.chrome.webview, read right before "ready" (a host may install it late)
 function addinPost(msg) {
   const host = webview || (window.chrome && window.chrome.webview);   // a status sent before "ready" reaches WebView2 too

@@ -170,7 +170,7 @@ namespace KTechAddons.Tests
             // DefaultKeyAttributes
             Check("DefaultKeyAttributes is the shared default list", Bridge.DefaultKeyAttributes.SequenceEqual(new[] {
                 "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
-                "Test Company", "Montage Company", }));
+                "Test Company", "Montage Company", "CWA", }));
         }
 
         static ColorRow CR(int row, string color, string text) => new ColorRow { Row = row, Color = color, Text = text, Keys = new Dictionary<string, string>() };
