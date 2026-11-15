@@ -19,13 +19,18 @@
   <textarea id="rows">[{ "Pipeline Reference": "G0-D18-G0-881019" }]</textarea>
   <label><input type="checkbox" id="mimic"> WebView2 taklidi</label> <button id="reload">Yeniden yükle</button>
   <button id="show">show</button>
+  <div><button id="colorize">colorize (2 renk)</button> <button id="colorShow">colorize + show</button>
+    <button id="uncolor">uncolor</button> <button id="clear">clear</button></div>
+  <div><button id="fetch">fetch</button> <button id="check">check</button>
+    <label><input type="checkbox" id="building"> dizin kuruluyor (building)</label></div>
   <pre id="log"></pre>
 </aside>
 <script>
 const frame = document.getElementById("v"), log = document.getElementById("log");
 const canon = (s) => String(s ?? "").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
-// api/find stand-in (the attribute that equals the file name in these models is "Pipeline"; "Pipeline Reference" is only the line number): every row value (canon) is matched against the file names of viewer/models.json
+// api/find stand-in (the attribute that equals the file name in these models is "Pipeline"; "Pipeline Reference" is only the line number): every row value (canon) is matched against the file names of viewer/models.json;
+// a value that matches no file name is `unmatched`, and "building" answers as a partial attribute index
 async function findStub(rows) {
   const { tree } = await (await fetch("../viewer/models.json")).json();
   const all = [];
@@ -40,7 +45,14 @@ async function findStub(rows) {
     });
     if (matches.length) files.push({ id: it.id, file: it.file, name: it.name, bytes: 0, path: "", matches });
   }
-  return { files, unmatched: [], ignored: [], builtAt: "" };
+  const names = new Set(all.map((it) => canon(it.name)));
+  const unmatched = [];
+  rows.forEach((row, i) => {
+    for (const [attr, value] of Object.entries(row)) {
+      if (value !== "" && value != null && !names.has(canon(value))) unmatched.push({ row: i, attr, value: String(value) });
+    }
+  });
+  return { files, unmatched, ignored: [], builtAt: "", building: document.getElementById("building").checked };
 }
 // injected as soon as the iframe has loaded, before the viewer finishes reading its tree
 frame.addEventListener("load", () => {
@@ -61,13 +73,32 @@ addEventListener("message", (e) => {
   log.textContent += JSON.stringify(e.data) + "\n";
   log.scrollTop = log.scrollHeight;
 });
-document.getElementById("show").onclick = () => {
-  let rows;
-  try { rows = JSON.parse(document.getElementById("rows").value); } catch (err) { log.textContent += "bad JSON: " + err.message + "\n"; return; }
-  const msg = { type: "show", rows };
+function send(msg) {
+  log.textContent += "→ " + msg.type + "\n";
   if (document.getElementById("mimic").checked) frame.__wvListener({ data: msg });
   else frame.contentWindow.postMessage(msg, location.origin);
-};
+}
+function showMsg() {
+  try { return { type: "show", rows: JSON.parse(document.getElementById("rows").value) }; }
+  catch (err) { log.textContent += "bad JSON: " + err.message + "\n"; return null; }
+}
+document.getElementById("show").onclick = () => { const msg = showMsg(); if (msg) send(msg); };
+// two colours over the small G0-D18 set (sheet rows 2-4), and row 5 matching no file (counted as not found)
+const COLORIZE = { type: "colorize", groups: [
+  { color: "#00B050", label: "Montajlı", rows: [{ row: 2, keys: { Pipeline: "G0-D18-G0-881019" } }, { row: 3, keys: { Pipeline: "G0-D18-G0-881020" } }] },
+  { color: "#FF0000", label: "", rows: [{ row: 4, keys: { Pipeline: "G0-D18-G0-961023" } }, { row: 5, keys: { Pipeline: "YOK-123456" } }] },
+] };
+document.getElementById("colorize").onclick = () => send(COLORIZE);
+// a show right behind the colorize must wait for its load and not cancel it
+document.getElementById("colorShow").onclick = () => { send(COLORIZE); const msg = showMsg(); if (msg) send(msg); };
+document.getElementById("uncolor").onclick = () => send({ type: "uncolor" });
+document.getElementById("clear").onclick = () => send({ type: "clear" });
+// E2 over the same rows (row 5 matches nothing); a second press while the dialog is open replaces it (`cancelled`)
+const ROWS = COLORIZE.groups.flatMap((g) => g.rows);
+document.getElementById("fetch").onclick = () => send({ type: "fetch", rows: ROWS });
+// E3: no model is loaded; rows 5 and 7 have values found in no model
+document.getElementById("check").onclick = () => send({ type: "check", rows: [...ROWS,
+  { row: 6, keys: { Pipeline: "G0-D18-G0-881019" } }, { row: 7, keys: { Pipeline: "G0-D18-G0-881019", "Test Package": "TP-YOK" } }] });
 </script>
 </body>
 </html>

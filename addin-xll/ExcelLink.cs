@@ -1,25 +1,35 @@
-// COM side of the add-in for one viewer pane: Excel selection -> "show" message, viewer "picked" rows -> Excel selection.
-// Also reads the "Ayarlar" sheet (Sunucu, Sayfa).  The decisions live in Bridge; this class only moves values in and out.
+// COM side of the add-in for one viewer pane: Excel selection -> "show" message, viewer "picked" rows -> Excel selection,
+// and the "Model verisi" requests (colour from the Color column, uncolour, clear, key columns; fetch and the unmatched-row
+// report are in DataCommands.cs).  Also reads the "Ayarlar" sheet (Sunucu, Sayfa).  The decisions live in Bridge and
+// DataPlan; this class only moves values in and out.
+// Whole-sheet reads go through one SheetCache, which Excel's change events invalidate (AddIn wires them).
 // Excel raises its events on its main thread and SheetSelectionChange fires synchronously inside Select(), so a plain flag
 // keeps our own selection from being sent back to the viewer.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Web.Script.Serialization;
+using System.Windows.Forms;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace KTechAddons
 {
-    internal sealed class ExcelLink
+    internal sealed partial class ExcelLink
     {
         const int RowLimit = 500;           // the server's /api/find limit
         const int ReverseMaxRows = 50000;   // bigger sheets: no reverse lookup
         const string SettingsSheetCanon = "AYARLAR";
+        const int ColorChunk = 256;         // Color cells read as one block before a mixed block is halved
+        const int XlColorIndexNone = -4142;
+        const int HeaderLinesShown = 40;    // header cells listed in the key column dialog
 
         readonly Excel.Application app;
         readonly ViewerPane pane;
         readonly JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        readonly SheetCache cache = new SheetCache();   // used-range values of the sheets read whole
         bool selecting;    // up while OnPicked moves the Excel selection
         string lastShow;   // the last "show" message, sent again when the page becomes ready
 
@@ -45,6 +55,7 @@ namespace KTechAddons
         // The page is ready (first load or after a login): send the current selection, or else the last rows sent.
         public void OnReady()
         {
+            ForgetRequests();   // a reloaded page answers no request sent to the previous one
             try
             {
                 var sheet = (object)app.ActiveSheet as Excel.Worksheet;
@@ -91,6 +102,266 @@ namespace KTechAddons
             {
                 selecting = false;
             }
+        }
+
+        // ---- sheet cache: Excel's events (see AddIn) -------------------------------------------------------------------
+
+        // SheetChange (edits, paste, the add-in's own writes): the sheet's values are gone and its version moves on.
+        public void OnSheetChanged(Excel.Worksheet sh)
+        {
+            if (sh != null) cache.Drop(SheetKey(sh));
+        }
+
+        // SheetCalculate: formula results may differ, so the values are read again; not a change of the sheet's data.
+        public void OnSheetCalculated(Excel.Worksheet sh)
+        {
+            if (sh != null) cache.Forget(SheetKey(sh));
+        }
+
+        // WorkbookBeforeClose: every sheet of the workbook is dropped.
+        public void OnWorkbookClosing(Excel.Workbook wb)
+        {
+            if (wb != null) cache.DropWorkbook(AddIn.WorkbookKey(wb));
+        }
+
+        static string SheetKey(Excel.Worksheet sh)
+        {
+            var workbook = (object)sh.Parent as Excel.Workbook;
+            return (workbook == null ? "" : AddIn.WorkbookKey(workbook)) + "|" + sh.Name;
+        }
+
+        // Values of the sheet's used range, from the cache while the sheet has not changed and its used range is the same.
+        object[][] UsedValues(Excel.Worksheet sheet, Excel.Range used)
+        {
+            string address = used.Address;
+            return cache.Get(SheetKey(sheet), address, () =>
+            {
+                var watch = Stopwatch.StartNew();
+                var values = Values(used);
+                Log.Write("sheet read " + sheet.Name + " " + address + ": " + values.Length + " rows, " + watch.ElapsedMilliseconds + " ms");
+                return values;
+            });
+        }
+
+        // ---- "Model verisi" requests (ribbon) ---------------------------------------------------------------------------
+
+        // Renklendir: every row of the data sheet with a key value goes to the page with the fill colour of its own Color
+        // cell as the user sees it (conditional formatting counts, no fill is white).  Never throws.
+        public void Colorize()
+        {
+            try
+            {
+                string problem;
+                var sheet = DataSheet(out problem);
+                if (sheet == null)
+                {
+                    pane.ShowStatus(problem);
+                    Log.Write("colorize skipped: " + problem);
+                    return;
+                }
+                var used = sheet.UsedRange;
+                int usedRow = used.Row, usedColumn = used.Column, usedRows = used.Rows.Count;
+                if (usedRows > ReverseMaxRows)
+                {
+                    pane.ShowStatus("Sayfa çok büyük, renklendirilmedi (en çok " + ReverseMaxRows + " satır)");
+                    Log.Write("colorize skipped: sheet has " + usedRows + " rows");
+                    return;
+                }
+                var cells = UsedValues(sheet, used);
+                var keys = KeyAttributes.Current;
+                var header = cells.Length > 0 ? cells[0] : new object[0];
+                if (!Bridge.HasKeyColumn(header, keys))
+                {
+                    NoKeyColumn(keys);
+                    return;
+                }
+                int colorColumn = DataPlan.FindColorColumn(header);
+                if (colorColumn < 0)
+                {
+                    pane.ShowStatus("Color sütunu yok");
+                    Log.Write("colorize skipped: no Color column");
+                    return;
+                }
+                var keyed = DataPlan.KeyedRows(cells, usedRow, keys);
+                if (keyed.Count == 0)
+                {
+                    pane.ShowStatus("Anahtar değeri olan satır yok");
+                    Log.Write("colorize skipped: no rows with key values");
+                    return;
+                }
+
+                // Fill colours of the Color cells from the first to the last keyed row, a block at a time.
+                var watch = Stopwatch.StartNew();
+                int first = keyed[0].Row, count = keyed[keyed.Count - 1].Row - first + 1, column = usedColumn + colorColumn, reads = 0;
+                var fills = DataPlan.FillsByBlocks(count, ColorChunk, (offset, length) =>
+                {
+                    reads++;
+                    return ReadFill(sheet, first + offset, column, length);
+                });
+                Log.Write("colorize: " + reads + " colour reads for " + count + " cells, " + watch.ElapsedMilliseconds + " ms");
+
+                var rows = new List<ColorRow>(keyed.Count);
+                foreach (var k in keyed)
+                {
+                    var line = cells[k.Row - usedRow];
+                    var text = colorColumn < line.Length ? Bridge.Text(line[colorColumn]).Trim() : "";
+                    rows.Add(new ColorRow { Row = k.Row, Color = DataPlan.HexFromOle(fills[k.Row - first]), Text = text, Keys = k.Keys });
+                }
+                var groups = DataPlan.GroupByColor(rows);
+                pane.Post(new Dictionary<string, object>
+                {
+                    { "type", "colorize" },
+                    { "groups", groups.Select(g => new Dictionary<string, object>
+                        {
+                            { "color", g.Color },
+                            { "label", g.Label },
+                            { "rows", g.Rows.Select(r => new Dictionary<string, object> { { "row", r.Row }, { "keys", r.Keys } }).ToList() },
+                        }).ToList() },
+                });
+                pane.ShowStatus(rows.Count + " satır, " + groups.Count + " renk gönderildi");
+                Log.Write("colorize " + rows.Count + " rows, " + groups.Count + " colours");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("colorize error " + ex.Message + " [" + ex.GetType().FullName + "]");
+                pane.ShowStatus("Renklendirilemedi: " + ex.Message);
+            }
+        }
+
+        // Renkleri kaldır: the model's own colours come back (the page does it).
+        public void Uncolor()
+        {
+            pane.Post(new Dictionary<string, object> { { "type", "uncolor" } });
+            Log.Write("uncolor");
+        }
+
+        // Seçimi temizle: the 3D selection is cleared.
+        public void ClearSelection()
+        {
+            pane.Post(new Dictionary<string, object> { { "type", "clear" } });
+            Log.Write("clear");
+        }
+
+        // Anahtar sütunlar: the key attribute list and, for the data sheet's header, which cells name a key and which keys
+        // no cell names.  Never throws.
+        public void ShowKeyColumns()
+        {
+            var keys = KeyAttributes.Current;
+            var text = new StringBuilder();
+            text.AppendLine("Anahtar öznitelikler (" + keys.Count + "):");
+            text.AppendLine("  " + string.Join(", ", keys));
+            text.AppendLine();
+            try
+            {
+                string problem;
+                var sheet = DataSheet(out problem);
+                if (sheet == null)
+                {
+                    text.AppendLine(problem);
+                }
+                else
+                {
+                    var used = sheet.UsedRange;
+                    var header = Values(Block(sheet, used.Row, used.Column, 1, used.Columns.Count))[0];
+                    var check = DataPlan.CheckHeader(header, keys);
+                    text.AppendLine("\"" + sheet.Name + "\" sayfasının başlıkları (satır " + used.Row + ", ✓ = anahtar sütun):");
+                    if (check.Cells.Count == 0) text.AppendLine("  (başlık yok)");
+                    foreach (var cell in check.Cells.Take(HeaderLinesShown))
+                        text.AppendLine(cell.Value == null ? "      " + cell.Key
+                            : "  ✓  " + cell.Key + (cell.Key == cell.Value ? "" : "  (" + cell.Value + ")"));
+                    if (check.Cells.Count > HeaderLinesShown)
+                        text.AppendLine("  … ve " + (check.Cells.Count - HeaderLinesShown) + " sütun daha");
+                    text.AppendLine();
+                    if (check.Cells.All(c => c.Value == null))
+                        text.AppendLine("Başlıklar anahtar listesiyle eşleşmiyor: hiçbir sütun bir anahtar özniteliğin adını taşımıyor.");
+                    text.AppendLine(check.Missing.Count == 0 ? "Her anahtar öznitelik için bir sütun var."
+                        : "Sayfada sütunu olmayan anahtarlar: " + string.Join(", ", check.Missing));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("keys error " + ex.Message + " [" + ex.GetType().FullName + "]");
+                text.AppendLine("Sayfa okunamadı: " + ex.Message);
+            }
+            Log.Write("key columns shown");
+            MessageBox.Show(text.ToString(), "Anahtar sütunlar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // The page's "colorized" answer: its counts on the status line.  Never throws.
+        public void OnColorized(string json)
+        {
+            try
+            {
+                var message = serializer.DeserializeObject(json) as Dictionary<string, object>;
+                if (message == null) return;
+                long objects = 0;
+                object value;
+                if (message.TryGetValue("groups", out value))
+                    foreach (var item in value as object[] ?? new object[0])
+                    {
+                        var g = item as Dictionary<string, object>;
+                        object n;
+                        if (g != null && g.TryGetValue("objects", out n)) objects += Convert.ToInt64(n, CultureInfo.InvariantCulture);
+                    }
+                long unmatched = message.TryGetValue("unmatchedRows", out value) ? Convert.ToInt64(value, CultureInfo.InvariantCulture) : 0;
+                pane.ShowStatus(objects + " bileşen renklendirildi, " + unmatched + " satır modelde bulunamadı");
+                Log.Write("colorized " + objects + " objects, " + unmatched + " rows unmatched");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("colorized error " + ex.Message + " [" + ex.GetType().FullName + "]");
+            }
+        }
+
+        // The data sheet of the active workbook: the Ayarlar "Sayfa" sheet when set (never Ayarlar or the report sheet
+        // itself), else the active sheet unless that is Ayarlar or the report sheet.  null with the reason in `problem`.
+        Excel.Worksheet DataSheet(out string problem)
+        {
+            problem = null;
+            var workbook = app.ActiveWorkbook;
+            if (workbook == null)
+            {
+                problem = "Açık çalışma kitabı yok";
+                return null;
+            }
+            var named = FindSheet(workbook, Bridge.ReadSheetSetting(SettingsRows(workbook)));
+            if (named != null && !Bridge.ShouldHandle(named.Name, null))
+            {
+                problem = "Ayarlar'daki Sayfa \"" + named.Name + "\" bir veri sayfası değil";
+                return null;
+            }
+            if (named != null) return named;
+            var sheet = (object)app.ActiveSheet as Excel.Worksheet;
+            if (sheet == null)
+            {
+                problem = "Etkin sayfa bir çalışma sayfası değil";
+                return null;
+            }
+            if (!Bridge.ShouldHandle(sheet.Name, null))
+            {
+                problem = "\"" + sheet.Name + "\" bir veri sayfası değil: veri sayfasını seçin";
+                return null;
+            }
+            return sheet;
+        }
+
+        void NoKeyColumn(IList<string> keys)
+        {
+            pane.ShowStatus("Başlıklar anahtar listesiyle eşleşmiyor: " + string.Join(", ", keys));
+            Log.Write("skipped: no key column");
+        }
+
+        // The displayed fill of `rows` cells of one column: Mixed when they differ (Excel answers null), no fill when the
+        // colour index is xlColorIndexNone, else the colour.
+        static BlockFill ReadFill(Excel.Worksheet sheet, int row, int column, int rows)
+        {
+            var interior = Block(sheet, row, column, rows, 1).DisplayFormat.Interior;
+            object index = interior.ColorIndex;
+            if (index == null || index is DBNull) return new BlockFill { Mixed = true };
+            if (Convert.ToInt32(index, CultureInfo.InvariantCulture) == XlColorIndexNone) return new BlockFill { Color = null };
+            object color = interior.Color;
+            if (color == null || color is DBNull) return new BlockFill { Mixed = true };
+            return new BlockFill { Color = Convert.ToInt32(color, CultureInfo.InvariantCulture) };
         }
 
         // True when a "show" message was posted.
@@ -179,7 +450,7 @@ namespace KTechAddons
                 Log.Write("selected 0 rows: sheet has " + usedRows + " rows");
                 return;
             }
-            var cells = Values(used);
+            var cells = UsedValues(sheet, used);
             // 0-based within the used range; 0 is the header.  Key-attribute rows and by-value matches are united.
             var hits = Bridge.FindRowIndexes(cells, 0, picked)
                 .Union(Bridge.FindRowsByValues(cells, 0, KeyAttributes.Current, pickedValues)).OrderBy(r => r).ToList();

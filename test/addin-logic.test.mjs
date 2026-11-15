@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { rowsFromRange, findRowIndexes, findRowsByValues, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow, columnWindow,
-         makeSelectionGate, objectMatchesRow, matchObjectsToRows, ADDIN_ID, canon } from "../viewer/addin/addin-logic.mjs";
+         makeSelectionGate, objectMatchesRow, matchObjectsToRows, ADDIN_ID, canon,
+         parseNumber, decimalsOf, matchRowsExact, defaultMode, aggregateRows, colorOfObjects, batches, mergeFindAnswers, unmatchedRows } from "../viewer/addin/addin-logic.mjs";
 
 const KEYS = ["Pipeline Reference", "UID", "Name"];
 
@@ -170,4 +171,100 @@ test("findRowsByValues: a picked value equal to a key header text does not selec
   const values = [["Pipeline Reference", "Name"], ["P-1", "Pipeline Reference"], ["P-2", "b"]];
   assert.deepEqual(findRowsByValues(values, 0, KEYS, ["Pipeline Reference"]), [1]);   // row 1 carries it as a Name value
   assert.deepEqual(findRowsByValues(values, 0, KEYS, ["pipeline-reference", "NAME"]), [1]);
+});
+
+test("parseNumber: decimal and thousands separators, units, rejects", () => {
+  for (const [s, n] of [["12,5", 12.5], ["12.5", 12.5], ["12.5 kg", 12.5], ["1.250,5", 1250.5], ["1,250.5", 1250.5],
+                        ["1,250", 1.25], ["-12,5", -12.5], [7, 7]]) assert.equal(parseNumber(s), n, String(s));
+  for (const s of ["", "-", "N/A", "kg", "1e3", null, undefined, true, NaN]) assert.equal(parseNumber(s), null, String(s));
+});
+
+test("parseNumber: thousands groups of exactly 3 digits, units without digits (R11)", () => {
+  for (const [s, n] of [["1.250.000", 1250000], ["1,234,567.8", 1234567.8], ["1.234.567,8", 1234567.8], ["12.5 kg", 12.5],
+                        ["1200 mm", 1200], ["12,5kg", 12.5]]) assert.equal(parseNumber(s), n, s);
+  for (const s of ["15.11.2026", "1.5.2", "1.2,5", "1,250.000,5", "6-P-1001", "10\"-P-1001-A1", "2026-11-15", "3x2", "3 X 2",
+                   "1/2", "12 - 3"]) assert.equal(parseNumber(s), null, s);
+});
+
+test("decimalsOf counts digits after the decimal separator", () => {
+  assert.equal(decimalsOf("12,50"), 2);
+  assert.equal(decimalsOf(3), 0);
+  assert.equal(decimalsOf("1.250,5"), 1);
+});
+
+const obj = (id, attrs) => [id, new Map(Object.entries(attrs).map(([k, v]) => [canon(k), v]))];
+
+test("matchRowsExact: exact, weld by value, mistyped value, one object in two rows", () => {
+  const objects = [obj("p1", { "Component Attribute 5": "ISO-1", Name: "P1" }), obj("w1", { "ISOKEY-Unique": "ISO-1", Name: "W1" }),
+                   obj("p2", { Name: "P2", Spool: "ISO-2" })];
+  const rows = new Map([
+    [5, [{ attr: "Name", value: "P1" }]],
+    [6, [{ attr: "ISOKEY-Unique", value: "iso-1" }]],
+    [7, [{ attr: "Name", value: "P2" }, { attr: "Name", value: "TYPO" }]],
+    [8, [{ attr: "Name", value: "P1" }, { attr: "Name", value: "ISO-1" }]],
+  ]);
+  const m = matchRowsExact(objects, rows);
+  assert.deepEqual(m.get(5), ["p1"]);
+  assert.deepEqual(m.get(6).sort(), ["p1", "w1"]);
+  assert.equal(m.has(7), false);
+  assert.deepEqual(m.get(8), ["p1"]);
+});
+
+test("defaultMode: sum only when all non-empty values parse", () => {
+  assert.equal(defaultMode(["1", "2,5", ""]), "sum");
+  assert.equal(defaultMode(["1", "N/A"]), "list");
+  assert.equal(defaultMode(["", null]), "list");
+});
+
+test("defaultMode: dates and line tags are listed, not summed", () => {
+  assert.equal(defaultMode(["15.11.2026", "16.11.2026"]), "list");
+  assert.equal(defaultMode(["2026-11-15"]), "list");
+  assert.equal(defaultMode(["6-P-1001", "10\"-P-1001-A1"]), "list");
+  assert.equal(defaultMode(["12.5 kg", "1.250.000"]), "sum");
+});
+
+test("aggregateRows: sums, skipped, lists, missing attribute", () => {
+  const attrs = {};
+  const ids = [];
+  for (let i = 0; i < 14; i++) { ids.push("a" + i); attrs["a" + i] = { WEIGHT: "10.5", Malzeme: "A106" }; }
+  attrs.bad = { WEIGHT: "N/A" };
+  attrs.m1 = { Malzeme: "a106" }; attrs.m2 = { Malzeme: "A105" };
+  const out = aggregateRows(new Map([[2, ids], [3, ["m1", "m2", "a0"]], [4, ["bad"]]]), (id) => attrs[id],
+    [{ name: "weight", mode: "sum" }, { name: "MALZEME", mode: "list" }]);
+  assert.equal(out.skipped, 1);
+  assert.deepEqual(out.rows[0], { row: 2, values: [147, "A106"] });
+  assert.deepEqual(out.rows[1], { row: 3, values: [10.5, "a106; A105"] });
+  assert.deepEqual(out.rows[2], { row: 4, values: [null, null] });
+});
+
+test("colorOfObjects: most rows wins, tie goes to the smaller row", () => {
+  const ids = new Map([[1, ["a", "b"]], [2, ["a"]], [3, ["a"]], [9, ["c"]], [4, ["c"]]]);
+  const colors = new Map([[1, "blue"], [2, "red"], [3, "red"], [9, "green"], [4, "yellow"]]);
+  const m = colorOfObjects(ids, colors);
+  assert.equal(m.get("a"), "red");
+  assert.equal(m.get("b"), "blue");
+  assert.equal(m.get("c"), "yellow");
+});
+
+test("batches splits a list", () => {
+  assert.deepEqual(batches([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.equal(batches(new Array(1001).fill(0)).length, 3);
+  assert.deepEqual(batches([]), []);
+});
+
+test("mergeFindAnswers: rows are mapped back, files merged, null and building propagate", () => {
+  const batchRows = [[{ row: 10, keys: {} }, { row: 11, keys: {} }], [{ row: 12, keys: {} }]];
+  const a1 = { files: [{ id: "f", matches: [{ row: 1, attr: "N", value: "x" }] }], unmatched: [{ row: 0, attr: "N", value: "u" }], building: false };
+  const a2 = { files: [{ id: "f", matches: [{ row: 0, attr: "N", value: "y" }] }, { id: "g", matches: [] }], unmatched: [], building: true };
+  const m = mergeFindAnswers(batchRows, [a1, a2]);
+  assert.equal(m.building, true);
+  assert.deepEqual(m.files, [{ id: "f", matches: [{ row: 11, attr: "N", value: "x" }, { row: 12, attr: "N", value: "y" }] }, { id: "g", matches: [] }]);
+  assert.deepEqual(m.unmatched, [{ row: 10, attr: "N", value: "u" }]);
+  assert.equal(mergeFindAnswers(batchRows, [a1, null]), null);
+});
+
+test("unmatchedRows groups missing cells by row, ascending", () => {
+  const merged = { files: [], building: false, unmatched: [{ row: 9, attr: "A", value: "1" }, { row: 3, attr: "A", value: "2" }, { row: 9, attr: "B", value: "3" }] };
+  assert.deepEqual(unmatchedRows(merged), [{ row: 3, missing: [{ attr: "A", value: "2" }] },
+    { row: 9, missing: [{ attr: "A", value: "1" }, { attr: "B", value: "3" }] }]);
 });

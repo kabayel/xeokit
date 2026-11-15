@@ -65,6 +65,12 @@
                padding: 6px 10px; border-radius: 4px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
   #updateBar[hidden] { display: none; }
   #updateBar a { color: #8fc7ee; }
+  #legend { left: 10px; bottom: 58px; max-width: min(280px, calc(100% - 20px)); max-height: 40%; }
+  #legend h1 { font-size: 13px; padding: 5px 8px; }
+  #legend .body { padding: 4px 8px 6px; }
+  .lgLine { display: flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; }
+  .lgSwatch { flex: none; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); }
+  .lgLabel { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #mode { position: absolute; left: 50%; transform: translateX(-50%); bottom: 58px; z-index: 10; background: rgba(24,26,38,.9); color: #fff;
           padding: 4px 10px; border-radius: 4px; font-size: 12px; }
   #mode[hidden] { display: none; }
@@ -141,6 +147,16 @@
   #updBox .upd-list { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
   #updBox .upd-report { margin: 6px 0; font-size: 12px; }
   #updBox .upd-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  #fetchDlg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  #fetchDlg[hidden], #fetchDlg .fd-line[hidden] { display: none; }
+  #fetchDlg .hd-box { width: min(520px, 94vw); }
+  #fetchFilter { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 3px 6px; }
+  #fetchDlg .hd-list { max-height: 50vh; }
+  #fetchDlg .fd-line { display: flex; align-items: center; gap: 6px; padding: 2px 0; border-top: 1px solid var(--line); }
+  #fetchDlg .fd-line:first-child { border-top: 0; }
+  #fetchDlg .fd-line label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+  #fetchDlg .fd-line label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fetchDlg .fd-line select { flex: none; }
   #groupDlg .dlg, #bgDlg .dlg, #shareDlg .dlg, #accDlg .dlg, #keysDlg .dlg { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 12px 14px; width: min(560px, 94vw);
                    max-height: 90vh; overflow: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
   #groupDlg h2, #bgDlg h2, #shareDlg h2, #accDlg h2, #keysDlg h2 { margin: 0 0 6px; font-size: 15px; }
@@ -222,8 +238,9 @@
   <div class="body"><input type="text" id="propsFilter" placeholder="Süz..." autocomplete="off"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
 </div>
 <div id="mode" hidden></div>
-<div id="updateBar" hidden><span id="updateText"></span><a id="updateLink" href="addin/K-Tech_addons.zip" download>İndir</a><button id="updateClose" title="Kapat">×</button></div>
+<div id="updateBar" hidden><span id="updateText"></span><a id="updateLink" href="addin/K-Tech_addons.zip" download>İndir</a><button id="updateGo" hidden>Güncelle</button><button id="updateClose" title="Kapat">×</button></div>
 <div id="confirmBar" hidden><span id="confirmText"></span><button id="confirmYes">Yükle</button><button id="confirmNo">Vazgeç</button></div>
+<div id="legend" class="box" hidden><h1>Renkler <button class="x" id="legendClose" title="Renkleri kaldır">×</button></h1><div class="body" id="legendBody"></div></div>
 <div id="bar" class="box">
   <button id="btnLeft" class="on" data-icon="panelLeft" title="Sol panel: dosyalar, model ağacı, arama"></button>
   <button id="btnRight" class="on" data-icon="panelRight" title="Öznitelikler paneli"></button>
@@ -286,6 +303,16 @@
 </div>
 <div id="colorPop" hidden></div>
 <div id="updDlg" hidden><div class="hd-box" id="updBox"></div></div>
+<div id="fetchDlg" hidden>
+  <div class="hd-box">
+    <h2>Modelden getir</h2>
+    <div class="hint" id="fetchInfo"></div>
+    <div class="hint">Excel'e yazılacak öznitelikleri seçin. Toplam: sayılar toplanır. Liste: farklı değerler "; " ile yazılır.</div>
+    <input type="text" id="fetchFilter" placeholder="Süz..." autocomplete="off">
+    <div class="hd-list" id="fetchList"></div>
+    <div class="hd-bar"><span style="flex:1"></span><button id="fetchCancel">Vazgeç</button><button id="fetchWrite"><b>Excel'e yaz</b></button></div>
+  </div>
+</div>
 <div id="bgDlg" hidden>
   <div class="dlg">
     <h2>Ayarlar</h2>
@@ -355,10 +382,11 @@
   </div>
 </div>
 <script type="module">
-import { isNewerVersion } from "./lib/addin-version.mjs";                                // Excel add-in: is the server's package newer?
+import { isNewerVersion, offerUpdate } from "./lib/addin-version.mjs";                                // Excel add-in: is the server's package newer?
 import { fetchXkt } from "./lib/xkt-fetch.mjs";                                          // resumable model download
 import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
 import { ADDIN_ID, matchObjectsToRows } from "./addin/addin-logic.mjs";
+import { installExcelData } from "./lib/excel-data.mjs";                                // Excel add-in: colour / fetch / check from sheet rows
 const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
 XKT.applyI18n();
 if (XKT.lang !== "tr") new MutationObserver((muts) => { for (const m of muts) for (const node of m.addedNodes) if (node.nodeType === 1) XKT.applyI18n(node); })
@@ -498,13 +526,19 @@ function fit(aabb) {
 // ------------------------------------------------------------------------------------------ selection
 const picked3d = new Set();          // selected entity ids
 let xrayOthers = false;
+let excelData = null;                // Excel data requests (lib/excel-data.mjs), set in add-in mode once the page is ready
 
 /** How the selection looks: normally yellow; with "x-ray the others" on, the selected components are not painted
- *  yellow but come out of the transparency with their own colours while the rest stay transparent. */
+ *  yellow but come out of the transparency with their own colours while the rest stay transparent.  While an Excel
+ *  colouring is shown (E1) it owns the x-ray: the components no row coloured are transparent, the coloured and the
+ *  selected ones are not (so "x-ray the others" adds nothing to it), and the selection is always highlighted so it
+ *  stands out from the coloured components around it. */
 function showSelection() {
   scene.setObjectsSelected(scene.selectedObjectIds, false);
   scene.setObjectsXRayed(scene.xrayedObjectIds, false);
-  if (xrayOthers) {
+  const colouring = !!excelData && excelData.coloringXray(picked3d);
+  if (colouring) scene.setObjectsSelected([...picked3d], true);
+  else if (xrayOthers) {
     scene.setObjectsXRayed(scene.objectIds, true);
     scene.setObjectsXRayed([...picked3d], false);
   } else scene.setObjectsSelected([...picked3d], true);
@@ -1282,6 +1316,8 @@ function openXlsDialog(ids) {
 // ?addin=1: the page sits in an iframe of the Excel task pane and talks to it with postMessage (same origin only).
 //   page -> pane: { type: "ready", keyAttributes: [..] } (file tree known), { type: "picked", rows: [{ label: value }] } (key attributes of
 //   the components the user selected), { type: "status", text }.   pane -> page: { type: "show", rows: [{ header: value }] }.
+//   The Excel data messages (colorize, uncolor, fetch, check, clear, update-progress and their answers) are handled by
+//   lib/excel-data.mjs; "ready" lists them as features.
 // Inside the C# XLL add-in the same page runs in a WebView2 control and the host talks through window.chrome.webview
 // (postMessage / "message" events carrying JSON objects) instead of the parent window; see `webview` below.
 // ?addin=1&stub=1 takes the file lookup from window.__findStub(rows) (test/addin-harness.html; no server there).
@@ -1329,36 +1365,48 @@ function addinPicked() {
 }
 // "show" requests are serialised: only one runs at a time (no parallel loads), a newer request replaces any request still
 // waiting, and a running request that has been superseded finishes its load but does not apply its selection.
-let showSeq = 0, showRunning = false, showQueued = null;
+// A data request of the Excel add-in (lib/excel-data.mjs: colorize, fetch, check) goes first: a show waits for its load
+// (excelData.busy()) and never closes its question; the data request waits for the show load in flight (showLoad).
+let showSeq = 0, showRunning = false, showQueued = null, showLoad = null;
 async function showRows(rows) {
   showQueued = rows;
   showSeq++;
-  if (confirmPending) confirmPending(false);     // a newer request ends an open question
+  if (confirmPending && confirmOwner === "show") confirmPending(false);     // a newer request ends an open question
   if (showRunning) return;
   showRunning = true;
   try {
     while (showQueued) {
+      if (excelData) await excelData.busy();
       const next = showQueued, mine = showSeq;
       showQueued = null;
-      await showRowsNow(next, () => mine !== showSeq);
+      showLoad = showRowsNow(next, () => mine !== showSeq);
+      await showLoad;
+      showLoad = null;
     }
-  } finally { showRunning = false; }
+  } finally { showRunning = false; showLoad = null; }
 }
 const ADDIN_CONFIRM_BYTES = 50 * 1024 * 1024;   // an Excel selection that needs more than this to load asks first
 let confirmPending = null;                      // resolver of the open question, if any
+let confirmOwner = "show";                      // who asked it: "show" or "data" (an Excel data request)
+const ADDIN_UPDATE_MIN = "1.2.0";     // add-ins from this version on can download and install their own update
 // Inside the Excel add-in (?v=<its version>): when the server offers a newer package, say so once with the download link.
 async function checkAddinUpdate(current) {
   try {
     const r = await fetch("addin/version.txt", { cache: "no-store" });
     const latest = r.ok ? (await r.text()).trim() : "";
-    if (!isNewerVersion(latest, current)) return;
+    const offer = offerUpdate(latest, current, ADDIN_UPDATE_MIN);
+    if (offer === "none") return;
     $("updateText").textContent = tx("Eklentinin yeni sürümü var: {latest} (sizdeki: {current}).", { latest, current });
+    const canPost = !!(window.chrome && window.chrome.webview);          // the button needs a WebView2 host to talk to
+    $("updateGo").hidden = !(offer === "button" && canPost);
+    $("updateGo").onclick = () => { $("updateGo").disabled = true; addinPost({ type: "update", version: latest }); };
     $("updateClose").onclick = () => { $("updateBar").hidden = true; };
     $("updateBar").hidden = false;
   } catch { /* no package on this server: nothing to offer */ }
 }
-function askLoad(n, bytes) {
+function askLoad(n, bytes, owner = "show") {
   if (confirmPending) confirmPending(false);    // a newer question replaces the open one
+  confirmOwner = owner;
   $("confirmText").textContent = tx("{n} dosya yüklenecek (~{mb} MB)", { n, mb: Math.round(bytes / 1048576) });
   $("confirmBar").hidden = false;
   status(tx("Onay bekleniyor: {n} dosya (~{mb} MB)", { n, mb: Math.round(bytes / 1048576) }));
@@ -1421,6 +1469,7 @@ async function showRowsNow(rows, stale) {
   status(tx("{n} bileşen seçildi.", { n: picked3d.size }));
 }
 function onAddinMessage(data) {
+  if (excelData && excelData.onMessage(data)) return;
   if (!data || data.type !== "show" || !Array.isArray(data.rows)) return;
   showRows(data.rows);
 }
@@ -1489,6 +1538,7 @@ addEventListener("keydown", (e) => {
   if (!bgDlg.hidden) { if (k === "escape") bgClose(); return; }
   if (!colorPop.hidden && k === "escape") { colorPop.hidden = true; return; }
   if (!updDlg.hidden) { if (k === "escape") updDlg.hidden = true; return; }
+  if (!$("fetchDlg").hidden) { if (k === "escape" && excelData) excelData.cancelFetch(); return; }
   if (!hoverDlg.hidden) { if (k === "escape") hoverDlg.hidden = true; return; }
   if (!xlsDlg.hidden) { if (k === "escape") xlsDlg.hidden = true; return; }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -2379,7 +2429,12 @@ function loadModel(id, src, name) {
   return new Promise((resolve) => {
     const model = loader.load({ id, src, edges: edgesOn, saoEnabled: false, globalizeObjectIds: true });
     models.set(id, model);
-    model.on("loaded", () => { reapplyColors(); if (xrayOthers) showSelection(); resolve(true); });
+    model.on("loaded", () => {
+      reapplyColors();
+      const colouring = !!excelData && excelData.reapplyColoring();   // an Excel colouring wins over the tree's colours
+      if (xrayOthers || colouring) showSelection();
+      resolve(true);
+    });
     model.on("error", (msg) => { models.delete(id); status(tx("Yüklenemedi: ") + msg); resolve(false); });
   });
 }
@@ -2732,7 +2787,22 @@ if (tree) {
 if (addinMode) {
   webview = window.chrome && window.chrome.webview || null;
   if (webview) webview.addEventListener("message", (e) => onAddinMessage(e.data));
-  addinPost({ type: "ready", keyAttributes: addinKeyAttributes() });
+  excelData = installExcelData({
+    post: addinPost, status, tx, toLogin, canon, items, models, fileItem, attributesOf, scene, reapplyColors, setSelection,
+    showSelection, confirmBytes: ADDIN_CONFIRM_BYTES, xrayOthersOff: () => { xrayOthers = false; },
+    loadMany: (list) => { for (const it of list) picked.add(it.id); refreshChecks(); return loadMany(list); },   // ticked in the tree, as show does
+    askLoad: (n, bytes) => askLoad(n, bytes, "data"),
+    closeQuestion: () => { if (confirmPending) confirmPending(false); },
+    showIdle: () => showLoad || Promise.resolve(),
+    refreshAfterLoad: () => { summary(); buildTree(); },
+    findStub: () => (q.get("stub") === "1" && window.__findStub) || null,
+    keyAttributes: addinKeyAttributes,
+    updateProgress: (d) => {              // the host's answer to "update": the bar shows it, a failure allows another try
+      $("updateText").textContent = d.state === "downloading" ? tx("İndiriliyor...") : String(d.text || "");
+      if (d.state === "failed") $("updateGo").disabled = false;
+    },
+  });
+  addinPost({ type: "ready", keyAttributes: addinKeyAttributes(), features: excelData.features });
   if (q.get("v")) checkAddinUpdate(q.get("v"));
 }
 window.__xkt = { viewer, sessionColors, palette: () => palette, background: () => background, updates: () => updates, attributesOf, readTableFile, loader, models, sections, distances, angles, setSelection, setMode, picked3d, buildTree };

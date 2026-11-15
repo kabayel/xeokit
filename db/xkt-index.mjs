@@ -15,9 +15,11 @@ export async function readXktMetaAsync(file) {
     if ((await fh.read(head, 0, 8, 0)).bytesRead < 8) throw new Error("Not an .xkt file: " + file);
     const n = head.readUInt32LE(4);
     if (n < 1) throw new Error("No elements in .xkt file: " + file);
+    if (8 + 4 * n > (await fh.stat()).size) throw new Error("Truncated .xkt file: " + file);   // a corrupt count must not size a buffer
     const sizes = Buffer.alloc(4 * n);
     if ((await fh.read(sizes, 0, sizes.length, 8)).bytesRead < sizes.length) throw new Error("Truncated .xkt file: " + file);
     const size = sizes.readUInt32LE(0);
+    if (8 + 4 * n + size > (await fh.stat()).size) throw new Error("Truncated .xkt file: " + file);
     const body = Buffer.alloc(size);
     if ((await fh.read(body, 0, size, 8 + 4 * n)).bytesRead < size) throw new Error("Truncated .xkt file: " + file);
     const text = await new Promise((resolve, reject) => zlib.inflate(body, (e, out) => (e ? reject(e) : resolve(out))));
@@ -33,9 +35,11 @@ export function readXktMeta(file) {
     if (fs.readSync(fd, head, 0, 8, 0) < 8) throw new Error("Not an .xkt file: " + file);
     const n = head.readUInt32LE(4);
     if (n < 1) throw new Error("No elements in .xkt file: " + file);
+    if (8 + 4 * n > fs.fstatSync(fd).size) throw new Error("Truncated .xkt file: " + file);
     const sizes = Buffer.alloc(4 * n);
     if (fs.readSync(fd, sizes, 0, sizes.length, 8) < sizes.length) throw new Error("Truncated .xkt file: " + file);
     const size = sizes.readUInt32LE(0);
+    if (8 + 4 * n + size > fs.fstatSync(fd).size) throw new Error("Truncated .xkt file: " + file);
     const body = Buffer.alloc(size);
     if (fs.readSync(fd, body, 0, size, 8 + 4 * n) < size) throw new Error("Truncated .xkt file: " + file);
     return JSON.parse(zlib.inflateSync(body).toString("utf8"));

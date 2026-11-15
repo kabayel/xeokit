@@ -27,14 +27,16 @@ import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
-import { planFile } from "./db/static-file.mjs";
+import { libFile, planFile } from "./db/static-file.mjs";
 import { createThrottle, clientAddress } from "./db/login-throttle.mjs";
 import { buildIndexAsync, indexUpToDate, findResponse, loadIndex, saveIndex, failedCount } from "./db/xkt-index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-loadEnv(path.join(here, ".env"));                // no .env: the environment alone
-const mail = await import("./db/mail.mjs");     // after .env: it reads SMTP_* when loaded
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith("--") ? [a.slice(2), all[i + 1]] : null).filter(Boolean));
+// --env <file>: another settings file instead of .env next to this script (tests start the server with one of their own)
+const envFile = path.resolve(args.env || path.join(here, ".env"));
+loadEnv(envFile);                                // no .env: the environment alone
+const mail = await import("./db/mail.mjs");     // after .env: it reads SMTP_* when loaded
 const modelsDir = path.resolve(args.models || ".");
 // The port: --port, else the PORT environment variable (hosting panels such as Plesk / cPanel / iisnode start the
 // app with `npm start` and give it the port that way; iisnode gives a named pipe), else 3002.
@@ -81,13 +83,9 @@ let xlsxWrite = null, ADDIN_ID = null;
   ADDIN_ID = (await load(["addin", "addin-logic.mjs"]))?.ADDIN_ID ?? null;
   if (missing.length) console.warn(`Excel templates off (api/template.xlsx answers 503): cannot load ${missing.join(", ")} from ${pageDir}`);
 }
-const xlsxWriteFile = path.join(pageDir, "lib", "xlsx-write.mjs");
-const xktFetchFile = path.join(pageDir, "lib", "xkt-fetch.mjs");
-const addinVersionFile = path.join(pageDir, "lib", "addin-version.mjs");
 const loginFile = pageDir && path.join(pageDir, "login.html");
 const adminFile = pageDir && path.join(pageDir, "admin.html");
 const installFile = pageDir && path.join(pageDir, "install.html");
-const envFile = path.join(here, ".env");
 
 // ------------------------------------------------------------------------------------- users and shares
 // pool: the PostgreSQL connection pool when a database is configured.  Without one, and without --user, the server
@@ -487,9 +485,9 @@ async function resetPassword(req, res, id) {
   }
 }
 
-function logout(req, res) {
+async function logout(req, res) {
   const token = cookiesOf(req).xkt_session;
-  if (token) { sessions.delete(token); dbQuiet("delete from sessions where token = $1", [token]); }
+  if (token) { sessions.delete(token); await dbQuiet("delete from sessions where token = $1", [token]); }   // awaited: the cookie must be dead when the answer arrives
   setSessionCookie(req, res, "", 0);
   sendJson(res, 200, {});
 }
@@ -828,7 +826,7 @@ async function findFiles(req, res) {
       return e && { file, name: file.replace(/\.xkt$/i, ""), bytes: e.bytes, path: e.rel };
     };
     if (!attrIndex) return sendJson(res, 503, { error: "öznitelik dizini hazırlanıyor, az sonra yeniden deneyin" });
-    sendJson(res, 200, findResponse(attrIndex, rows, info));
+    sendJson(res, 200, { ...findResponse(attrIndex, rows, info), building: !!indexBuild });
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
   }
@@ -1041,10 +1039,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === "/api/updates") return sendJson(res, 200, { ...readUpdates(), scope: "all" });
     if (route === "/" || route === "/index.html") return sendFile(req, res, pageFile, "text/html; charset=utf-8");
-    if (route === "/lib/xeokit/xeokit-sdk.min.es.js") return sendFile(req, res, sdkFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/xlsx-write.mjs") return sendFile(req, res, xlsxWriteFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/xkt-fetch.mjs") return sendFile(req, res, xktFetchFile, "application/javascript; charset=utf-8");
-    if (route === "/lib/addin-version.mjs") return sendFile(req, res, addinVersionFile, "application/javascript; charset=utf-8");
+    if (route.startsWith("/lib/")) {
+      const f = libFile(pageDir, route);
+      return f ? sendFile(req, res, f, "application/javascript; charset=utf-8") : sendJson(res, 404, { error: "not found" });
+    }
     if (route === "/api/template.xlsx") return await sendTemplate(req, res, url.searchParams.get("mode"));
     if (route === "/api/index/status") return sendJson(res, 200, indexStatus());
     if (route === "/api/tree") { lastTree = scan(); return sendJson(res, 200, lastTree); }
@@ -1063,7 +1061,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.on("error", (e) => { console.error(`cannot listen on ${host}:${port}: ${e.code || e.message}`); process.exit(1); });
 const listening = () => {
-  const where = typeof port === "number" ? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}/` : `pipe ${port}`;
+  const where = typeof port === "number" ? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${server.address().port}/` : `pipe ${port}`;
   console.log(`XKT viewer: ${where}  (${lastTree.count} .xkt in ${modelsDir})` +
     (user ? "  [password protected]" : "") + (pool ? "  [database: login + sharing]" : "") +
     (dbConfigured() && !pool ? "  [database: connecting...]" : "") +

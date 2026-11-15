@@ -27,13 +27,29 @@ namespace KTechAddons
         string serverOrigin;   // e.g. "http://localhost:3002"; navigations and messages from elsewhere are refused
         string lastServerUrl;  // the address of the last navigation requested, kept for the reconnect button
         bool paneError;        // the status line holds the pane's own error (UI thread only); a successful navigation clears it
+        volatile string[] features = new string[0];   // "features" of the last "ready" message
+        volatile bool pageReady;                      // a "ready" came from the page now loaded (cleared by every navigation)
 
-        // keyAttributes from the page's "ready" message (null when the page did not send any).
-        public event Action<string[]> Ready;
+        // keyAttributes and features from the page's "ready" message (each null when the page did not send it).
+        public event Action<string[], string[]> Ready;
         // Text of a "status" message from the page.
         public event Action<string> Status;
         // Raw JSON of a "picked" message from the page.
         public event Action<string> Picked;
+        // Raw JSON of the page's answers to the Excel data requests: "colorized", "attributes", "checked", "cancelled", and of
+        // its "update" request.
+        public event Action<string> Colorized;
+        public event Action<string> Attributes;
+        public event Action<string> Checked;
+        public event Action<string> Cancelled;
+        public event Action<string> UpdateRequested;
+
+        // True once the page now loaded has sent "ready"; false while a page loads (or after it died).
+        public bool IsPageReady => pageReady;
+
+        // Whether the last "ready" listed `feature` (an older server sends no features: false).
+        public bool Supports(string feature) =>
+            Array.FindIndex(features, f => string.Equals(f, feature, StringComparison.OrdinalIgnoreCase)) >= 0;
 
         // The server address of the last navigation started (null before the first one).
         public string ServerUrl { get; private set; }
@@ -74,6 +90,7 @@ namespace KTechAddons
         public async Task NavigateAsync(string serverUrl)
         {
             string target;
+            pageReady = false;
             try
             {
                 target = serverUrl.TrimEnd('/') + "/?addin=1&v=" + AddIn.Version;
@@ -106,7 +123,19 @@ namespace KTechAddons
         }
 
         // Sends a ready-made JSON message ({ "type": "show", "rows": [...] }) to the page.
-        public void PostShow(string json)
+        public void PostShow(string json) => PostJson(json, "show");
+
+        // Serialises `message` (a dictionary with "type") and sends it to the page.
+        public void Post(object message)
+        {
+            var json = serializer.Serialize(message);
+            var dict = message as IDictionary<string, object>;
+            object type = null;
+            if (dict != null) dict.TryGetValue("type", out type);
+            PostJson(json, Convert.ToString(type) ?? "message");
+        }
+
+        void PostJson(string json, string what)
         {
             OnUi(() =>
             {
@@ -114,7 +143,7 @@ namespace KTechAddons
                 {
                     if (webView.CoreWebView2 == null)
                     {
-                        Log.Write("show dropped: webview not ready");
+                        Log.Write(what + " dropped: webview not ready");
                         return;
                     }
                     webView.CoreWebView2.PostWebMessageAsJson(json);
@@ -185,14 +214,21 @@ namespace KTechAddons
             if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited
                 || kind == CoreWebView2ProcessFailedKind.RenderProcessExited
                 || kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+            {
+                pageReady = false;
                 ShowError("Görüntüleyici çöktü: " + kind);
+            }
         }
 
         void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
             try
             {
-                if (IsServerOrigin(OriginOf(e.Uri))) return;
+                if (IsServerOrigin(OriginOf(e.Uri)))
+                {
+                    pageReady = false;   // a new page loads: it sends its own "ready"
+                    return;
+                }
                 e.Cancel = true;
                 Log.Write("blocked navigation " + e.Uri);
             }
@@ -260,8 +296,10 @@ namespace KTechAddons
                 switch (Field(message, "type") as string)
                 {
                     case "ready":
-                        Log.Write("ready");
-                        Ready?.Invoke(Strings(Field(message, "keyAttributes")));
+                        features = Strings(Field(message, "features")) ?? new string[0];
+                        pageReady = true;
+                        Log.Write("ready (features: " + string.Join(",", features) + ")");
+                        Ready?.Invoke(Strings(Field(message, "keyAttributes")), features);
                         break;
                     case "status":
                         var text = Convert.ToString(Field(message, "text")) ?? "";
@@ -272,6 +310,26 @@ namespace KTechAddons
                     case "picked":
                         Log.Write("picked");
                         Picked?.Invoke(json);
+                        break;
+                    case "colorized":
+                        Log.Write("colorized");
+                        Colorized?.Invoke(json);
+                        break;
+                    case "attributes":
+                        Log.Write("attributes");
+                        Attributes?.Invoke(json);
+                        break;
+                    case "checked":
+                        Log.Write("checked");
+                        Checked?.Invoke(json);
+                        break;
+                    case "cancelled":
+                        Log.Write("cancelled " + Convert.ToString(Field(message, "of")));
+                        Cancelled?.Invoke(json);
+                        break;
+                    case "update":
+                        Log.Write("update requested");
+                        UpdateRequested?.Invoke(json);
                         break;
                 }
             }

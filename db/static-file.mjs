@@ -2,6 +2,25 @@
 // no response object), so the tests call it without a server.  Models are large: the browser revalidates with
 // If-None-Match / If-Modified-Since (304) and resumes with Range (206).
 
+import fs from "node:fs";
+import path from "node:path";
+
+// A script under <pageDir>/lib for a /lib/... route, or null: every module the viewer imports is served by this one
+// rule, so a new file there cannot be forgotten (a missing hand-written route once hung the production viewer).
+export function libFile(pageDir, route) {
+  if (typeof route !== "string" || !route.startsWith("/lib/")) return null;
+  const root = path.resolve(pageDir, "lib");
+  const file = path.resolve(root, route.slice("/lib/".length));
+  const rel = path.relative(root, file);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  if (!/\.m?js$/i.test(file)) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 export const etagOf = (stat) => `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
 
 const seconds = (ms) => Math.floor(ms / 1000);

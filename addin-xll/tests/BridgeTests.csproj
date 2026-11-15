@@ -36,6 +36,12 @@
     <Compile Include="..\Bridge.cs">
       <Link>Bridge.cs</Link>
     </Compile>
+    <Compile Include="..\DataPlan.cs">
+      <Link>DataPlan.cs</Link>
+    </Compile>
+    <Compile Include="..\SheetCache.cs">
+      <Link>SheetCache.cs</Link>
+    </Compile>
     <Compile Include="BridgeTests.cs" />
   </ItemGroup>
   <ItemGroup>

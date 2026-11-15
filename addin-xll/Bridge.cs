@@ -27,7 +27,7 @@ namespace KTechAddons
 
         // Cell value -> text, as JavaScript's String(v) gives it for the values the sheet holds: null/empty -> "", numbers in
         // round-trip form with an invariant decimal point (12345.0 -> "12345").
-        static string Text(object v)
+        internal static string Text(object v)
         {
             if (v == null) return "";
             var s = v as string;
@@ -42,14 +42,14 @@ namespace KTechAddons
         // Same comparison the viewer and the server use: letters and digits only, upper case.
         public static string Canon(object s) => Regex.Replace(Text(s).ToUpperInvariant(), @"[^\p{L}\p{N}]", "");
 
-        struct KeyColumn
+        internal struct KeyColumn
         {
             public int Index;
             public string Key;
         }
 
         // Header column index -> key attribute (first column wins when two headers have the same canon form).
-        static List<KeyColumn> KeyColumns(object[] header, IList<string> keyAttributes)
+        internal static List<KeyColumn> KeyColumns(object[] header, IList<string> keyAttributes)
         {
             var byCanon = new Dictionary<string, string>();
             foreach (var k in keyAttributes ?? new string[0])
@@ -97,7 +97,7 @@ namespace KTechAddons
             return output;
         }
 
-        static bool IsHeaderRow(object[] row, string[] headerText)
+        internal static bool IsHeaderRow(object[] row, string[] headerText)
         {
             if (row.Length != headerText.Length) return false;
             for (int i = 0; i < row.Length; i++) if (Text(row[i]) != headerText[i]) return false;
@@ -221,12 +221,15 @@ namespace KTechAddons
             return !string.IsNullOrEmpty(uri.Host);
         }
 
-        // Whether a selection on `sheetName` is sent to the viewer: never on the "Ayarlar" sheet; only on the "Sayfa" sheet
+        // Name of the sheet the add-in writes its "not found in any model" report to; never treated as data.
+        public const string ReportSheetName = "Eşleşmeyenler";
+
+        // Whether a selection on `sheetName` is sent to the viewer: never on the "Ayarlar" or report sheet; only on the "Sayfa" sheet
         // when one is set; on any sheet otherwise.  Names are compared in canon form.
         public static bool ShouldHandle(string sheetName, string settingSheet)
         {
             var name = Canon(sheetName);
-            if (name == "AYARLAR") return false;
+            if (name == "AYARLAR" || name == Canon(ReportSheetName)) return false;
             if (string.IsNullOrEmpty(settingSheet)) return true;
             return name == Canon(settingSheet);
         }

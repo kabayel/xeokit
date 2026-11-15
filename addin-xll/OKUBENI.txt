@@ -53,11 +53,34 @@ oturum içindir. Bildirimin her açılışta çıkmaması için kurulum klasör�
 (Kutuya klasörün tam yolunu yazın, örnek: C:\Users\<kullanıcı>\AppData\Local\K-Tech_addons)
 Kurumunuzda bu ayarı BT yönetiyorsa onlara danışın.
 
+Model verisi
+------------
+Model sekmesindeki "Model verisi" grubu veri sayfasının tamamıyla çalışır (anahtar sütunlar gerekir):
+- Renklendir: modeli her satırın Color (Renk) hücresinin dolgu rengiyle boyar; görüntüleyicide renk
+  açıklamaları çıkar. Renkleri kaldır modelin kendi renklerini geri getirir.
+- Modelden getir: seçili satırlara eşleşen bileşenlerin özniteliklerini sayfaya yazar (Toplam ya da
+  Liste). Yazmadan önce kaç hücrenin değişeceğini sorar. DİKKAT: yazılanlar Ctrl+Z ile geri alınamaz;
+  formüllü hücrelere yazılmaz.
+- Eşleşmeyenleri bul: hiçbir modelde bulunmayan değerleri taşıyan satırları "Eşleşmeyenler" sayfasına
+  yazar. Değerleri ayrı ayrı modelde olan ama aynı bileşende olmayan satırları bulmaz.
+- Seçimi temizle: modeldeki seçimi kaldırır. Anahtar sütunlar: hangi başlıkların anahtar sayıldığını gösterir.
+
+Güncelleme
+----------
+Sunucuda yeni sürüm varsa görüntüleyicinin üstünde bir şerit çıkar. 1.2.0 ve sonrasında "Güncelle"
+düğmesine basın: paket yalnız bağlı olunan sunucudan indirilir, denetlenir ve
+%LOCALAPPDATA%\K-Tech_addons-update klasörüne açılır. Excel'i kapatınca "K-Tech_addons <sürüm>
+kurulsun mu?" diye sorulur; Evet derseniz kur.bat çalışır, Hayır derseniz hiçbir şey kurulmaz.
+Excel açıkken hiçbir şey kurulmaz. Günlük: %LOCALAPPDATA%\K-Tech_addons-update\guncelle.log
+1.1.0'dan 1.2.0'a geçiş bir kez elle yapılır (yukarıdaki Kurulum adımları); sonraki sürümler
+"Güncelle" ile gelir.
+
 Kaldırma
 --------
 Excel'i kapatıp %LOCALAPPDATA%\K-Tech_addons\kaldir.bat dosyasını çalıştırın (ya da ZIP'ten çıkan
 klasördeki kaldir.bat). Excel açıkken kaldir.bat hiçbir şeyi değiştirmez. Eklenti listesindeki kayıt
-ve kurulum klasörü (günlük ve bölmedeki oturum dahil) silinir; sunucu adresi ayarı kalır.
+ve kurulum klasörü (günlük ve bölmedeki oturum dahil) silinir; sunucu adresi ayarı ve
+%LOCALAPPDATA%\K-Tech_addons-update (varsa) kalır.
 
 Sorun olursa
 ------------
