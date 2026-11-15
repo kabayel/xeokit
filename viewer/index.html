@@ -187,13 +187,30 @@
   #shareDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   #shareDlg .row > span { width: 64px; flex: none; color: var(--muted); }
   #shareDlg .row input[type=text] { flex: 1; min-width: 0; padding: 4px 6px; }
-  #shareDlg .row[hidden] { display: none; }
-  #shareDlg .sub { margin-top: 10px; font-weight: 600; }
-  #shareDlg #viewList { list-style: none; margin: 4px 0 0; padding: 0; max-height: 200px; overflow: auto; }
-  #shareDlg #viewList li { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
-  #shareDlg #viewList .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #shareDlg #viewList .dt { color: var(--muted); flex: none; }
-  #shareDlg #viewList .none { color: var(--muted); }
+  #shareDlg .row[hidden], #shareDlg [hidden] { display: none; }
+  #shareDlg .row.top { align-items: flex-start; }
+  #shareDlg .row.top > span { padding-top: 4px; }
+  #shareDlg fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  #shareDlg textarea { flex: 1; min-width: 0; min-height: 56px; padding: 4px 6px; font: inherit; resize: vertical; box-sizing: border-box; }
+  #shareNoteCount { margin: -2px 0 2px 72px; font-size: 12px; }
+  #shareNoteCount.ok { color: #2e8b57; }
+  #shareDlg .sh-modes { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 3px; }
+  #shareDlg .sh-modes label { display: flex; align-items: center; gap: 5px; }
+  #sharePicker { position: relative; margin: 2px 0 0 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  #shareUserQ { flex: 1 1 140px; min-width: 0; padding: 3px 6px; }
+  #shareUserList { position: absolute; left: 0; right: 0; top: 100%; z-index: 2; list-style: none; margin: 2px 0 0; padding: 2px 0; max-height: 180px; overflow: auto;
+                   background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+  #shareUserList li { padding: 3px 8px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #shareUserList li:hover { background: rgba(127, 180, 238, .25); }
+  #shareUserList li.none { color: var(--muted); cursor: default; background: none; }
+  #shareChips { display: flex; flex-wrap: wrap; gap: 4px; }
+  #shareDlg .sh-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 1px 2px 1px 8px; border-radius: 12px;
+                       background: rgba(127, 180, 238, .25); border: 1px solid var(--line); }
+  #shareDlg .sh-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #shareDlg .sh-chip button { border: 0; background: none; color: inherit; padding: 0 5px; cursor: pointer; font-size: 14px; line-height: 1; }
+  #shareNeedUser { font-size: 12px; }
+  #sharePreview { width: 240px; max-width: 100%; aspect-ratio: 8 / 5; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
+  #shareDlg .sh-more { margin-top: 8px; font-size: 12px; }
   #bgDlg .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
   #bgDlg .row[hidden] { display: none; }
   #bgDlg .row > span { flex: 1; }
@@ -433,18 +450,34 @@
 </div>
 <div id="shareDlg" hidden>
   <div class="dlg">
-    <h2>Görünümü kaydet / paylaş</h2>
-    <div class="hint">Yüklü dosyalar, model ağacı gruplaması, grup renkleri, gizlenen bileşenler, seçim ve kamera bir bağlantıda
+    <h2 id="shareTitle">Görünümü kaydet / paylaş</h2>
+    <div class="hint" id="shareIntro">Yüklü dosyalar, model ağacı gruplaması, grup renkleri, gizlenen bileşenler, seçim ve kamera bir bağlantıda
       saklanır. Bağlantıyı e-posta ya da mesajla gönderin: açan kullanıcı giriş yaptıktan sonra bu görünümü görür.</div>
-    <div class="row"><span>Ad</span><input type="text" id="shareName" maxlength="120" placeholder="ör. G0-D18 hat renkleri"></div>
+    <fieldset id="shareForm">
+      <div class="row"><span>Ad</span><input type="text" id="shareName" maxlength="120" placeholder="ör. G0-D18 hat renkleri"></div>
+      <div class="row top"><span>Not</span><textarea id="shareNote" rows="3" maxlength="2000" placeholder="Bu görünüm neyi gösteriyor? (en az 20 karakter)"></textarea></div>
+      <div id="shareNoteCount" class="hint"></div>
+      <div class="row top"><span>Paylaşım</span>
+        <div class="sh-modes">
+          <label><input type="radio" name="shareAccess" value="link" checked> Bağlantıya sahip herkes</label>
+          <label><input type="radio" name="shareAccess" value="users"> Kullanıcılarla paylaş</label>
+          <div id="sharePicker" hidden>
+            <input type="search" id="shareUserQ" placeholder="kullanıcı ara..." autocomplete="off">
+            <ul id="shareUserList" translate="no" hidden></ul>
+            <div id="shareChips" translate="no"></div>
+            <div id="shareNeedUser" class="hint">Paylaşılacak en az bir kullanıcı seçin.</div>
+          </div>
+        </div>
+      </div>
+      <div class="row top" id="sharePrevRow"><span>Önizleme</span><img id="sharePreview" alt="" hidden><div id="sharePrevNone" class="hint"></div></div>
+    </fieldset>
     <div class="row" id="shareLinkRow" hidden><span>Bağlantı</span><input type="text" id="shareLink" readonly><button id="shareCopy">Kopyala</button></div>
     <div id="shareMsg" class="hint"></div>
-    <div class="sub">Kayıtlı görünümler</div>
-    <ul id="viewList"></ul>
+    <div class="hint sh-more">Kayıtlı ve sizinle paylaşılan görünümler: alt menüdeki Paylaşımlar düğmesi.</div>
     <div class="bar">
       <span class="right"></span>
       <button id="shareClose">Kapat</button>
-      <button id="shareMake"><b>Bağlantı oluştur</b></button>
+      <button id="shareMake"><b>Kaydet</b></button>
     </div>
   </div>
 </div>
@@ -472,6 +505,7 @@ import { ADDIN_ID, matchObjectsToRows, needsLoadConfirm } from "./addin/addin-lo
 import { runQueue } from "./lib/load-queue.mjs";                                          // loadMany's queue: three at a time, cancellable
 import { installExcelData } from "./lib/excel-data.mjs";                                // Excel add-in: colour / fetch / check from sheet rows
 import { installAttrTable } from "./lib/attr-table-ui.mjs";                              // the attribute table dialog (☰ in the Öznitelikler panel)
+import { installShares } from "./lib/shares-ui.mjs";                                    // saved views: the save dialog, opening a view
 const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
 XKT.applyI18n();
 // (data shown under translate="no", e.g. the attribute table's cells, is not translated: applyI18n skips it)
@@ -959,6 +993,28 @@ async function snapshotBlob(w, h, scale) {
     try { viewer.endSnapshot(); } catch { /* not begun */ }
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; scene.glRedraw(); }
     throw e;
+  }
+}
+// The thumbnail of a saved view: the view at its own size over the background, cropped to THUMB_W × THUMB_H, a JPEG
+// data URL (≈ 15–30 KB); null on any failure (the view is then saved without one and gets it on the owner's next open).
+const THUMB_W = 320, THUMB_H = 200;
+async function makeThumb() {
+  try {
+    const canvas = scene.canvas.canvas;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return null;
+    const bmp = await createImageBitmap(await snapshotBlob(w, h, 1));
+    const c = document.createElement("canvas");
+    c.width = THUMB_W;
+    c.height = THUMB_H;
+    const k = Math.max(THUMB_W / bmp.width, THUMB_H / bmp.height);      // cover: the middle of the view, cropped
+    const dw = bmp.width * k, dh = bmp.height * k;
+    c.getContext("2d").drawImage(bmp, (THUMB_W - dw) / 2, (THUMB_H - dh) / 2, dw, dh);
+    bmp.close();
+    return c.toDataURL("image/jpeg", 0.7);
+  } catch (e) {
+    console.warn("thumbnail failed:", e);
+    return null;
   }
 }
 $("shot").onclick = async () => {
@@ -1666,6 +1722,7 @@ keysDlg.addEventListener("mousedown", (e) => { if (e.target === keysDlg) keysDlg
 addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (!keysDlg.hidden) { if (k === "escape" || k === "?") keysDlg.hidden = true; return; }
+  if (!$("shareDlg").hidden) { if (k === "escape") $("shareClose").click(); return; }   // modal: letters typed in the note are no shortcuts
   if (!$("groupDlg").hidden) { if (k === "escape") $("groupDlg").hidden = true; return; }
   if (!bgDlg.hidden) { if (k === "escape") bgClose(); return; }
   if (!colorPop.hidden && k === "escape") { colorPop.hidden = true; return; }
@@ -2784,8 +2841,8 @@ async function loadSelected() {
 
 // ------------------------------------------------------------------------------------ sharing (database)
 // With the database (the user logged in: api/me) "Paylaş" stores what the page shows under a random token on the
-// server and gives the link /?share=<token>; the owner passes the link on by e-mail or a messenger, there is no list
-// of shares anywhere.  A page opened with ?share=<token> loads the files of the view and applies its grouping, colours,
+// server (with a note, a thumbnail and its sharing: anyone with the link, or chosen users) and gives the link
+// /?share=<token> (lib/shares-ui.mjs).  A page opened with ?share=<token> loads the files of the view and applies its grouping, colours,
 // hidden components, selection and camera.  The browser's own grouping choice (GROUP_KEY) is not changed by it.
 const me = await get("api/me");
 function showUser() {
@@ -2841,82 +2898,38 @@ function captureView() {
            selected: [...picked3d], xray: xrayOthers,
            camera: { eye: [...cam.eye], look: [...cam.look], up: [...cam.up], projection: cam.projection } };
 }
-const shareDlg = $("shareDlg");
-$("share").onclick = () => {
-  $("shareName").value = "";
-  $("shareLink").value = "";
-  $("shareLinkRow").hidden = true;
-  $("shareMake").hidden = false;
-  $("shareMsg").textContent = models.size ? tx("{n} dosya, {m} eleman paylaşılacak.", { n: models.size, m: Object.keys(scene.objects).length })
-                                          : tx("Önce dosya yükleyin.");
-  shareDlg.hidden = false;
-  $("shareName").focus();
-  renderViews();
-};
-/** The signed-in user's saved views: name, date, "Aç" (open) and "Sil" (delete). */
-async function renderViews() {
-  const ul = $("viewList");
-  const list = await get("api/views");
-  if (!Array.isArray(list)) { ul.innerHTML = '<li class="none">' + esc(tx("Kayıtlı görünümler yüklenemedi.")) + "</li>"; return; }   // the request failed
-  if (!list.length) { ul.innerHTML = '<li class="none">' + esc(tx("Kayıtlı görünüm yok.")) + "</li>"; return; }
-  ul.innerHTML = list.map((v) => '<li data-token="' + escA(v.token) + '"><span class="nm" title="' + escA(v.name) + '">' + esc(v.name) +
-    '</span><span class="dt">' + esc(new Date(v.createdAt).toLocaleDateString("tr-TR")) + '</span><button data-act="open">' + esc(tx("Aç")) +
-    '</button><button data-act="del">' + esc(tx("Sil")) + "</button></li>").join("");
+/** Copies `text` to the clipboard (the Clipboard API, else a hidden text box and execCommand): true when it worked. */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* no clipboard API (http, an old WebView): the fallback */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* copy by hand */ }
+  ta.remove();
+  return ok;
 }
-$("viewList").onclick = async (e) => {
-  const btn = e.target.closest("button[data-act]");
-  const token = btn?.closest("li")?.dataset.token;
-  if (!token) return;
-  if (btn.dataset.act === "open") {
-    const s = await get("api/share/" + encodeURIComponent(token));
-    shareDlg.hidden = true;
-    await openShared(s);
-    return;
-  }
-  const name = btn.closest("li").querySelector(".nm")?.textContent || "";
-  if (!confirm(tx("\"{name}\" silinsin mi? Gönderilmiş bağlantılar da çalışmaz.", { name }))) return;
-  const resp = await fetch("api/views/" + encodeURIComponent(token), { method: "DELETE" }).catch(() => null);
-  if (resp && resp.status === 401) toLogin();
-  $("shareMsg").textContent = resp && resp.ok ? "" : tx("Silinemedi.");
-  renderViews();
-};
-$("shareClose").onclick = () => { shareDlg.hidden = true; };
-$("shareMake").onclick = async () => {
-  if (!models.size) { $("shareMsg").textContent = tx("Önce dosya yükleyin."); return; }
-  $("shareMake").disabled = true;
-  $("shareMsg").textContent = tx("Kaydediliyor...");
-  try {
-    const resp = await fetch("api/share", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ name: $("shareName").value.trim(), view: captureView() }) });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
-    $("shareLink").value = new URL(data.url, location.href).href;
-    $("shareLinkRow").hidden = false;
-    $("shareMake").hidden = true;
-    $("shareMsg").textContent = tx("\"{name}\" kaydedildi. Bağlantıyı kopyalayıp gönderin.", { name: data.name });
-    $("shareLink").select();
-    renderViews();
-  } catch (e) {
-    $("shareMsg").textContent = tx("Paylaşılamadı: ") + e.message;
-  }
-  $("shareMake").disabled = false;
-};
-$("shareCopy").onclick = async () => {
-  const link = $("shareLink").value;
-  try { await navigator.clipboard.writeText(link); $("shareMsg").textContent = tx("Bağlantı kopyalandı."); }
-  catch { $("shareLink").select(); $("shareMsg").textContent = tx("Kopyalanamadı: bağlantıyı seçip Ctrl+C ile kopyalayın."); }
-};
+// the save dialog, opening a saved view and (next) the "Paylaşımlar" list: lib/shares-ui.mjs
+const shares = installShares({
+  tx, status, toLogin, me, captureView, makeThumb, copyText, openShared,
+  hasModels: () => models.size > 0,
+  describe: () => tx("{n} dosya, {m} eleman paylaşılacak.", { n: models.size, m: Object.keys(scene.objects).length }),
+});
+$("share").onclick = () => shares.openSave();
 $("logout").onclick = async () => {
   await fetch("api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
   location.replace("login");
 };
 /** Opens the shared view `s` ({ name, owner, createdAt, view }, null when the link is unknown): the files it lists
- *  are loaded like ticked files, then its state is applied. */
+ *  are loaded like ticked files, then its state is applied.  True when it was applied (some of its files shown). */
 async function openShared(s) {
-  if (!s || !s.view) { status(tx("Paylaşılan görünüm bulunamadı: bağlantı yanlış ya da silinmiş.")); return; }
+  if (!s || !s.view) { status(tx("Paylaşılan görünüm bulunamadı: bağlantı yanlış ya da silinmiş.")); return false; }
   const v = s.view;
   const files = v.files.filter((id) => items.has(id));
-  if (!files.length) { status(tx("Paylaşılan görünüm \"{name}\": dosyaları artık sunucuda yok.", { name: s.name })); return; }
+  if (!files.length) { status(tx("Paylaşılan görünüm \"{name}\": dosyaları artık sunucuda yok.", { name: s.name })); return false; }
   if (Array.isArray(v.levels)) levels = v.levels;          // this page only; the browser keeps its own choice
   for (const id of files) picked.add(id);
   refreshChecks();
@@ -2941,6 +2954,7 @@ async function openShared(s) {
   } else fit();
   const when = s.createdAt ? new Date(s.createdAt).toLocaleDateString("tr-TR") : "";
   status(tx("Paylaşılan görünüm: {name} ({who}) · {n} dosya, {m} eleman", { name: s.name, who: s.owner + (when ? ", " + when : ""), n: models.size, m: Object.keys(scene.objects).length }) + (files.length < v.files.length ? tx(" · bazı dosyalar artık sunucuda yok") : ""));
+  return files.some((id) => models.has(id));
 }
 
 if (tree) {
@@ -2950,7 +2964,7 @@ if (tree) {
   $("loadSel").onclick = loadSelected;
   $("allSel").onclick = () => { for (const id of items.keys()) picked.add(id); refreshChecks(); };
   $("clearSel").onclick = () => { picked.clear(); refreshChecks(); };
-  if (q.get("share")) await openShared(await get("api/share/" + encodeURIComponent(q.get("share"))));
+  if (q.get("share")) await shares.openToken(q.get("share"));
   else if (!tree.count) status(tx("Klasörde .xkt dosyası yok."));
   else if (tree.count === 1) { picked.add([...items.keys()][0]); refreshChecks(); await loadSelected(); }
   else status(tx("{n} dosya listelendi: dosya seçin ve 'Seçilenleri yükle'ye basın.", { n: tree.count }));
