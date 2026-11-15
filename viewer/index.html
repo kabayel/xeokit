@@ -238,7 +238,7 @@
   <div class="body"><input type="text" id="propsFilter" placeholder="Süz..." autocomplete="off"><div id="props" class="hint">Bir elemana tıklayın.</div></div>
 </div>
 <div id="mode" hidden></div>
-<div id="updateBar" hidden><span id="updateText"></span><a id="updateLink" href="addin/K-Tech_addons.zip" download>İndir</a><button id="updateClose" title="Kapat">×</button></div>
+<div id="updateBar" hidden><span id="updateText"></span><a id="updateLink" href="addin/K-Tech_addons.zip" download>İndir</a><button id="updateGo" hidden>Güncelle</button><button id="updateClose" title="Kapat">×</button></div>
 <div id="confirmBar" hidden><span id="confirmText"></span><button id="confirmYes">Yükle</button><button id="confirmNo">Vazgeç</button></div>
 <div id="legend" class="box" hidden><h1>Renkler <button class="x" id="legendClose" title="Renkleri kaldır">×</button></h1><div class="body" id="legendBody"></div></div>
 <div id="bar" class="box">
@@ -382,7 +382,7 @@
   </div>
 </div>
 <script type="module">
-import { isNewerVersion } from "./lib/addin-version.mjs";                                // Excel add-in: is the server's package newer?
+import { isNewerVersion, offerUpdate } from "./lib/addin-version.mjs";                                // Excel add-in: is the server's package newer?
 import { fetchXkt } from "./lib/xkt-fetch.mjs";                                          // resumable model download
 import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
 import { ADDIN_ID, matchObjectsToRows } from "./addin/addin-logic.mjs";
@@ -1387,13 +1387,18 @@ async function showRows(rows) {
 const ADDIN_CONFIRM_BYTES = 50 * 1024 * 1024;   // an Excel selection that needs more than this to load asks first
 let confirmPending = null;                      // resolver of the open question, if any
 let confirmOwner = "show";                      // who asked it: "show" or "data" (an Excel data request)
+const ADDIN_UPDATE_MIN = "1.2.0";     // add-ins from this version on can download and install their own update
 // Inside the Excel add-in (?v=<its version>): when the server offers a newer package, say so once with the download link.
 async function checkAddinUpdate(current) {
   try {
     const r = await fetch("addin/version.txt", { cache: "no-store" });
     const latest = r.ok ? (await r.text()).trim() : "";
-    if (!isNewerVersion(latest, current)) return;
+    const offer = offerUpdate(latest, current, ADDIN_UPDATE_MIN);
+    if (offer === "none") return;
     $("updateText").textContent = tx("Eklentinin yeni sürümü var: {latest} (sizdeki: {current}).", { latest, current });
+    const canPost = !!(window.chrome && window.chrome.webview);          // the button needs a WebView2 host to talk to
+    $("updateGo").hidden = !(offer === "button" && canPost);
+    $("updateGo").onclick = () => { $("updateGo").disabled = true; addinPost({ type: "update", version: latest }); };
     $("updateClose").onclick = () => { $("updateBar").hidden = true; };
     $("updateBar").hidden = false;
   } catch { /* no package on this server: nothing to offer */ }
@@ -2791,6 +2796,10 @@ if (addinMode) {
     refreshAfterLoad: () => { summary(); buildTree(); },
     findStub: () => (q.get("stub") === "1" && window.__findStub) || null,
     keyAttributes: addinKeyAttributes,
+    updateProgress: (d) => {              // the host's answer to "update": the bar shows it, a failure allows another try
+      $("updateText").textContent = d.state === "downloading" ? tx("İndiriliyor...") : String(d.text || "");
+      if (d.state === "failed") $("updateGo").disabled = false;
+    },
   });
   addinPost({ type: "ready", keyAttributes: addinKeyAttributes(), features: excelData.features });
   if (q.get("v")) checkAddinUpdate(q.get("v"));

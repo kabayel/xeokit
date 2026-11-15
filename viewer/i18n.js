@@ -330,6 +330,8 @@
     ["İndirilemedi: ", "Could not download: ", "Не удалось скачать: "],
     ["Eklentinin yeni sürümü var: {latest} (sizdeki: {current}).", "A newer version of the add-in is available: {latest} (yours: {current}).", "Доступна новая версия надстройки: {latest} (у вас: {current})."],
     ["İndir", "Download", "Скачать"],
+    ["Güncelle", "Update", "Обновить"],
+    ["İndiriliyor...", "Downloading...", "Загрузка..."],
     ["Excel eklentisini indir (ZIP)", "Download the Excel add-in (ZIP)", "Скачать надстройку Excel (ZIP)"],
     ["Manifestsiz Excel eklentisi: ZIP'i açıp kur.bat çalıştırın", "Manifest-free Excel add-in: unzip it and run kur.bat", "Надстройка Excel без манифеста: распакуйте ZIP и запустите kur.bat"],
     // Excel attribute updates

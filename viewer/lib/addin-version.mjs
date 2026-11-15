@@ -10,3 +10,10 @@ export function isNewerVersion(latest, current) {
   }
   return false;
 }
+
+// What the update bar offers: "none" (nothing newer), "link" (download by hand: this add-in cannot update itself) or
+// "button" (the add-in is at least `min`, the first version that can download and install its own update).
+export function offerUpdate(latest, current, min) {
+  if (!isNewerVersion(latest, current)) return "none";
+  return isNewerVersion(min, current) ? "link" : "button";
+}

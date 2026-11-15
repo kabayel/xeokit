@@ -388,7 +388,7 @@ export function installExcelData(ctx) {
   }
 
   // ---- messages ----------------------------------------------------------------------------------------------------
-  const onUpdateProgress = () => {};    // E6 (Task 8)
+  const onUpdateProgress = (data) => { if (ctx.updateProgress) ctx.updateProgress(data); };   // the page owns the update bar
 
   function onMessage(data) {
     switch (data && data.type) {
