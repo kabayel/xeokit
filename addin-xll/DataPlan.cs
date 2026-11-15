@@ -155,7 +155,7 @@ namespace KTechAddons
                 var cw = new ColumnWrite { Column = col >= 0 ? col : nextNew, Header = name, IsNew = col < 0 };
                 foreach (var fr in rows)
                 {
-                    if (fr.Values == null || a >= fr.Values.Length || fr.Values[a] == null) continue;
+                    if (fr.Values == null || a >= fr.Values.Length || IsBlank(fr.Values[a])) continue;     // nothing from the model never erases a cell
                     int index = fr.Row - usedRow;
                     if (index < 1) continue;                        // above the data: the header and what lies over it stay
                     object current = null;
@@ -172,6 +172,8 @@ namespace KTechAddons
             }
             return plan;
         }
+
+        static bool IsBlank(object v) => v == null || (v is string && string.IsNullOrWhiteSpace((string)v));
 
         static bool IsEmpty(object v) => v == null || (v is string && ((string)v).Length == 0);
 

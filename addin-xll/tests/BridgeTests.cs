@@ -251,6 +251,9 @@ namespace KTechAddons.Tests
             Check("PlanWrite: rows below the used range write onto empty cells, rows above are ignored",
                 beyond.Cells == 1 && beyond.Overwrites == 0 && beyond.Columns[0].Cells[0].Row == 20);
 
+            var blank = DataPlan.PlanWrite(used, 10, new string[0], new[] { "Not" }, new[] { F(11, ""), F(13, "  ") });
+            Check("PlanWrite: an empty or blank value never erases a filled cell", blank.Cells == 0 && blank.Overwrites == 0 && blank.Columns.Count == 0);
+
             // ReportHeader / ReportLine
             var head = DataPlan.ReportHeader(new DateTime(2026, 11, 15, 9, 5, 0), "Veri", 3, 120);
             Check("ReportHeader: date, sheet, count, limitation note",
