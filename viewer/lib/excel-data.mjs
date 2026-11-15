@@ -3,10 +3,12 @@
 // matches the files of sheet rows.  The page hands its internals in through `ctx` (see installExcelData).
 //
 // Requests: one data request (colorize, fetch, check) at a time.  A new data request replaces the one still running or
-// waiting (its question or attribute dialog closes and the host gets `cancelled { of }`); a running load is never cut,
-// the replaced request only stops applying its result and the new one waits for the load to end.  `show` never cancels a data request: it
+// waiting (its question or attribute dialog closes and the host gets `cancelled { of }`); its running load takes no new
+// files (the ones loading finish), it applies no result and the new request waits for that load to end.  `show` never cancels a data request: it
 // waits on busy() before each of its loads, and a data request waits for the show load in flight (ctx.showIdle).
-import { matchRowsExact, colorOfObjects, batches, mergeFindAnswers, aggregateRows, defaultMode, unmatchedRows }
+// The load box's İptal button ends the data request whose files are loading: no result goes to the host, only
+// `cancelled { of }`; the files already loaded stay.
+import { matchRowsExact, colorOfObjects, batches, mergeFindAnswers, aggregateRows, defaultMode, unmatchedRows, needsLoadConfirm }
   from "../addin/addin-logic.mjs";
 
 export const FEATURES = ["colorize", "fetch", "check", "clear", "update"];
@@ -21,7 +23,9 @@ const normHex = (c) => {
 };
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-/** ctx = { post, status, tx, toLogin, canon, items, models, loadMany(list), fileItem(id), askLoad(n, bytes), confirmBytes,
+/** ctx = { post, status, tx, toLogin, canon, items, models, loadMany(list, { isCancelled }) -> { done, total, cancelled },
+ *  fileItem(id),
+ *  askLoad(n, bytes), confirmBytes, confirmFiles (the question comes above either),
  *  attributesOf(id), scene, reapplyColors(), setSelection(ids), showSelection(), refreshAfterLoad(), closeQuestion(),
  *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness), xrayOthersOff(),
  *  keyAttributes() -> [name] }.
@@ -96,8 +100,8 @@ export function installExcelData(ctx) {
     return merged;
   }
 
-  // rows: [{ row, keys }] -> { rowIds: Map(row -> ids), unmatchedRows: [row], building } or null (stale, failed, declined;
-  // the status line says why, a declined load also posts `cancelled { of }`).
+  // rows: [{ row, keys }] -> { rowIds: Map(row -> ids), unmatchedRows: [row], building } or null (stale, failed, declined
+  // or cancelled with İptal; the status line says why, a declined or cancelled load also posts `cancelled { of }`).
   async function loadAndMatch(rows, isStale, of) {
     const merged = await findRows(rows, isStale);
     if (!merged) return null;
@@ -105,13 +109,14 @@ export function installExcelData(ctx) {
     const missing = files.map((f) => f.id).filter((id) => !ctx.models.has(id));
     if (missing.length) {
       const bytes = missing.reduce((s, id) => s + (ctx.items.get(id)?.bytes || 0), 0);
-      if (bytes > ctx.confirmBytes) {
+      if (needsLoadConfirm(missing.length, bytes, { maxFiles: ctx.confirmFiles, maxBytes: ctx.confirmBytes })) {
         const ok = await ctx.askLoad(missing.length, bytes);
         if (isStale()) return null;                      // replaced: the newer request reports
         if (!ok) { status(tx("Yükleme iptal edildi.")); post({ type: "cancelled", of }); return null; }
       }
       status(tx("{n} dosya yükleniyor...", { n: missing.length }));
-      try { await ctx.loadMany(missing.map(ctx.fileItem)); }
+      let loaded;
+      try { loaded = await ctx.loadMany(missing.map(ctx.fileItem), { isCancelled: isStale }); }   // replaced: no new files
       catch (e) {
         const box = document.getElementById("loadBox");
         if (box) box.hidden = true;
@@ -120,6 +125,11 @@ export function installExcelData(ctx) {
       }
       ctx.refreshAfterLoad();
       if (isStale()) return null;
+      if (loaded && loaded.cancelled) {                  // İptal: the request ends, no partial result goes to the host
+        status(tx("Yükleme iptal edildi ({n}/{m} dosya).", { n: loaded.done, m: loaded.total }));
+        post({ type: "cancelled", of });
+        return null;
+      }
     }
     // a row's cells: its matches in every file plus its values found in no model, so a mistyped value matches nothing
     const rowMatches = new Map();

@@ -18,7 +18,8 @@
 <aside>
   <textarea id="rows">[{ "Pipeline Reference": "G0-D18-G0-881019" }]</textarea>
   <label><input type="checkbox" id="mimic"> WebView2 taklidi</label> <button id="reload">Yeniden yükle</button>
-  <button id="show">show</button>
+  <div><button id="show">show</button> <button id="showMany">show (çok dosya)</button>
+    <label>dosya: <input type="number" id="manyCount" value="60" min="1" max="500" style="width: 60px"></label></div>
   <div><button id="colorize">colorize (2 renk)</button> <button id="colorShow">colorize + show</button>
     <button id="uncolor">uncolor</button> <button id="clear">clear</button></div>
   <div><button id="fetch">fetch</button> <button id="check">check</button>
@@ -83,6 +84,16 @@ function showMsg() {
   catch (err) { log.textContent += "bad JSON: " + err.message + "\n"; return null; }
 }
 document.getElementById("show").onclick = () => { const msg = showMsg(); if (msg) send(msg); };
+// a long selection: one row per file of viewer/models.json (the first N of OZH, the set kept in models/), so the "Yüklensin mi?" question (more than
+// 20 files) and the load box's İptal button can be tried; a second press while it loads replaces the running show
+document.getElementById("showMany").onclick = async () => {
+  const { tree } = await (await fetch("../viewer/models.json")).json();
+  const all = [];
+  (function walk(node) { all.push(...(node.items || [])); (node.folders || []).forEach(walk); })(tree);
+  const n = Math.max(1, Number(document.getElementById("manyCount").value) || 60);
+  const local = all.filter((it) => /\/OZH\//.test(it.src || ""));
+  send({ type: "show", rows: (local.length ? local : all).slice(0, n).map((it) => ({ Pipeline: it.name })) });
+};
 // two colours over the small G0-D18 set (sheet rows 2-4), and row 5 matching no file (counted as not found)
 const COLORIZE = { type: "colorize", groups: [
   { color: "#00B050", label: "Montajlı", rows: [{ row: 2, keys: { Pipeline: "G0-D18-G0-881019" } }, { row: 3, keys: { Pipeline: "G0-D18-G0-881020" } }] },

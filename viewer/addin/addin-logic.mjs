@@ -371,3 +371,8 @@ export function unmatchedRows(merged) {
   }
   return [...byRow].sort((a, b) => a[0] - b[0]).map(([row, missing]) => ({ row, missing }));
 }
+
+// Whether loading `fileCount` files of `bytes` bytes in all asks first: more files than maxFiles (many small files take
+// long too) or more bytes than maxBytes.  A limit left out does not count.
+export const needsLoadConfirm = (fileCount, bytes, { maxFiles = Infinity, maxBytes = Infinity } = {}) =>
+  fileCount > maxFiles || bytes > maxBytes;

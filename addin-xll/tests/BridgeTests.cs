@@ -222,6 +222,8 @@ namespace KTechAddons.Tests
             Check("SelectedRows: a whole column is cut to the used rows", Same(whole, 2, 4, 5));
             Check("SelectedRows: nothing", DataPlan.SelectedRows(new RowSpan[0], new HashSet<int>(), 1, 5).Count == 0);
 
+            RunShowSelection();
+
             // PlanWrite: used[0] is the header and sits on sheet row 10
             var used = new[] {
                 R("Pipeline Reference", "WEIGHT", "Not", "WEIGHT"),
@@ -530,6 +532,64 @@ namespace KTechAddons.Tests
                 && !DataPlan.IsTextFormat(DBNull.Value));
             Check("TextFor: a Text-formatted block gets no apostrophe", DataPlan.TextFor("12", true) == "12" && DataPlan.TextFor("=x", true) == "=x");
             Check("TextFor: other or mixed formats keep the prefix", DataPlan.TextFor("12", false) == "'12" && DataPlan.TextFor("abc", false) == "abc");
+        }
+
+        static RowSpan RS(int first, int count) => new RowSpan { First = first, Count = count };
+
+        static bool Same(List<RowSpan> actual, params RowSpan[] expected) =>
+            actual.Count == expected.Length && actual.Zip(expected, (a, e) => a.First == e.First && a.Count == e.Count).All(x => x);
+
+        // What a selection sends as "show" (DataPlan.cs): no whole columns, no rows hidden by a filter, every area counts.
+        static void RunShowSelection()
+        {
+            // IsWholeColumnSelection: sheetRows is Worksheet.Rows.Count
+            Check("IsWholeColumnSelection: a whole column", DataPlan.IsWholeColumnSelection(1048576, 1048576));
+            Check("IsWholeColumnSelection: a whole column of an .xls sheet", DataPlan.IsWholeColumnSelection(65536, 65536));
+            Check("IsWholeColumnSelection: one row short is not", !DataPlan.IsWholeColumnSelection(1048575, 1048576));
+            Check("IsWholeColumnSelection: a cell or a whole row is not", !DataPlan.IsWholeColumnSelection(1, 1048576));
+            Check("IsWholeColumnSelection: nothing is not", !DataPlan.IsWholeColumnSelection(0, 0));
+
+            // RowRuns: rows -> runs of consecutive rows, ascending
+            Check("RowRuns: runs of consecutive rows", Same(DataPlan.RowRuns(new[] { 5, 6, 7, 9, 10, 12 }), RS(5, 3), RS(9, 2), RS(12, 1)));
+            Check("RowRuns: unsorted rows and repeats", Same(DataPlan.RowRuns(new[] { 7, 5, 6, 6 }), RS(5, 3)));
+            Check("RowRuns: nothing", DataPlan.RowRuns(new int[0]).Count == 0);
+
+            // Hull: the span covering every span (the columns of all areas)
+            var hull = DataPlan.Hull(new[] { RS(10, 1), RS(3, 2) });
+            Check("Hull: from the first start to the last end", hull.HasValue && hull.Value.First == 3 && hull.Value.Count == 8);
+            var inner = DataPlan.Hull(new[] { RS(2, 10), RS(4, 2) });
+            Check("Hull: a span inside another", inner.HasValue && inner.Value.First == 2 && inner.Value.Count == 10);
+            Check("Hull: nothing gives null", DataPlan.Hull(new RowSpan[0]) == null);
+
+            // FirstSelectedRows: no filter -> no reads, the first `want` data rows
+            int reads = 0;
+            var plain = DataPlan.FirstSelectedRows(new[] { RS(1, 1048576) }, 1, 10000, 501, 256, null);
+            Check("FirstSelectedRows: no filter, the first rows below the header", plain.Count == 501 && plain[0] == 2 && plain[500] == 502);
+            // a filter hides every even row of 2..100000: only the rows needed are read, not the whole selection
+            Func<int, int, bool?> evenHidden = (row, rows) =>
+            {
+                reads++;
+                if (rows == 1) return row % 2 == 0;
+                return null;
+            };
+            var odd = DataPlan.FirstSelectedRows(new[] { RS(2, 99999) }, 1, 100000, 501, 256, evenHidden);
+            Check("FirstSelectedRows: hidden rows left out", odd.Count == 501 && odd[0] == 3 && odd[500] == 1003 && odd.All(r => r % 2 == 1));
+            Check("FirstSelectedRows: stops reading once enough rows are found (" + reads + " reads)", reads > 0 && reads < 4000);
+            // every area counts, in sheet order, hidden rows of any area left out
+            var hidden21 = new HashSet<int> { 21 };
+            Func<int, int, bool?> read21 = (row, rows) =>
+            {
+                int n = Enumerable.Range(row, rows).Count(hidden21.Contains);
+                return n == 0 ? false : n == rows ? true : (bool?)null;
+            };
+            var areas = DataPlan.FirstSelectedRows(new[] { RS(20, 3), RS(5, 2) }, 1, 100, 501, 256, read21);
+            Check("FirstSelectedRows: all areas, ascending, without hidden 21", Same(areas, 5, 6, 20, 22));
+            var cut = DataPlan.FirstSelectedRows(new[] { RS(1, 4), RS(8, 50) }, 3, 10, 501, 256, read21);
+            Check("FirstSelectedRows: cut below the header and at the last row", Same(cut, 4, 8, 9, 10));
+            var few = DataPlan.FirstSelectedRows(new[] { RS(5, 2), RS(20, 3) }, 1, 100, 3, 256, read21);
+            Check("FirstSelectedRows: at most `want` rows", Same(few, 5, 6, 20));
+            var allHidden = DataPlan.FirstSelectedRows(new[] { RS(21, 1) }, 1, 100, 501, 256, read21);
+            Check("FirstSelectedRows: only hidden rows gives nothing", allHidden.Count == 0);
         }
 
         // KeyedRows, FillsByBlocks and CheckHeader (DataPlan.cs): what the add-in reads from a data sheet.

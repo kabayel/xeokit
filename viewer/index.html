@@ -28,6 +28,10 @@
              font: 600 18px "Segoe UI", sans-serif; }
   #loadEta { color: #9fd0f0; font: 600 13px "Segoe UI", sans-serif; font-variant-numeric: tabular-nums;
              background: rgba(24, 26, 38, .85); border-radius: 4px; padding: 2px 10px; }
+  #loadCancel { pointer-events: auto; cursor: pointer; font: 12px "Segoe UI", sans-serif; color: #e8edf1; background: rgba(24, 26, 38, .85);
+                border: 1px solid #5aa9dd; border-radius: 4px; padding: 2px 14px; }
+  #loadCancel:hover:not(:disabled) { background: #2b4a63; }
+  #loadCancel:disabled { opacity: .6; cursor: default; }
   #loadText { color: #e8edf1; background: rgba(24, 26, 38, .85); border-radius: 4px; padding: 3px 10px; font-size: 12px;
               max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #navcube { position: absolute; right: 10px; bottom: 64px; width: 130px; height: 130px; z-index: 5; }
@@ -284,6 +288,7 @@
   </div>
   <div id="loadText"></div>
   <div id="loadEta"></div>
+  <button id="loadCancel" title="Kalan dosyalar yüklenmesin (yüklenmekte olanlar biter, yüklenenler kalır)">İptal</button>
 </div>
 <div id="groupDlg" hidden>
   <div class="dlg">
@@ -385,7 +390,8 @@
 import { isNewerVersion, offerUpdate } from "./lib/addin-version.mjs";                                // Excel add-in: is the server's package newer?
 import { fetchXkt } from "./lib/xkt-fetch.mjs";                                          // resumable model download
 import { xlsxBlob, addinParts, settingsSheet } from "./lib/xlsx-write.mjs";      // the .xlsx writer (also used by server.mjs)
-import { ADDIN_ID, matchObjectsToRows } from "./addin/addin-logic.mjs";
+import { ADDIN_ID, matchObjectsToRows, needsLoadConfirm } from "./addin/addin-logic.mjs";
+import { runQueue } from "./lib/load-queue.mjs";                                          // loadMany's queue: three at a time, cancellable
 import { installExcelData } from "./lib/excel-data.mjs";                                // Excel add-in: colour / fetch / check from sheet rows
 const tx = XKT.t;                           // the texts in the chosen language (i18n.js); Turkish is the key
 XKT.applyI18n();
@@ -1364,7 +1370,8 @@ function addinPicked() {
   addinPost({ type: "picked", rows, values: [...values.values()] });
 }
 // "show" requests are serialised: only one runs at a time (no parallel loads), a newer request replaces any request still
-// waiting, and a running request that has been superseded finishes its load but does not apply its selection.
+// waiting, and a running request that has been superseded loads no more of its files (the ones loading finish) and does
+// not apply its selection.
 // A data request of the Excel add-in (lib/excel-data.mjs: colorize, fetch, check) goes first: a show waits for its load
 // (excelData.busy()) and never closes its question; the data request waits for the show load in flight (showLoad).
 let showSeq = 0, showRunning = false, showQueued = null, showLoad = null;
@@ -1385,7 +1392,8 @@ async function showRows(rows) {
     }
   } finally { showRunning = false; showLoad = null; }
 }
-const ADDIN_CONFIRM_BYTES = 50 * 1024 * 1024;   // an Excel selection that needs more than this to load asks first
+const ADDIN_CONFIRM_BYTES = 50 * 1024 * 1024;   // an Excel selection that needs more than this to load asks first,
+const ADDIN_CONFIRM_FILES = 20;                 // and so does one that needs more files than this (needsLoadConfirm)
 let confirmPending = null;                      // resolver of the open question, if any
 let confirmOwner = "show";                      // who asked it: "show" or "data" (an Excel data request)
 const ADDIN_UPDATE_MIN = "1.2.0";     // add-ins from this version on can download and install their own update
@@ -1434,7 +1442,7 @@ async function showRowsNow(rows, stale) {
   const missing = files.map((f) => f.id).filter((id) => !models.has(id));
   if (missing.length) {
     const bytes = missing.reduce((s, id) => s + (items.get(id)?.bytes || 0), 0);
-    if (addinMode && bytes > ADDIN_CONFIRM_BYTES) {
+    if (addinMode && needsLoadConfirm(missing.length, bytes, { maxFiles: ADDIN_CONFIRM_FILES, maxBytes: ADDIN_CONFIRM_BYTES })) {
       const ok = await askLoad(missing.length, bytes);
       if (stale()) return;                       // superseded: the newer request reports
       if (!ok) { status(tx("Yükleme iptal edildi.")); return; }
@@ -1442,11 +1450,14 @@ async function showRowsNow(rows, stale) {
     for (const id of missing) picked.add(id);
     refreshChecks();
     status(tx("{n} dosya yükleniyor...", { n: missing.length }));
-    try { await loadMany(missing.map(fileItem)); }
+    let loaded;
+    try { loaded = await loadMany(missing.map(fileItem), { isCancelled: stale }); }   // a newer show stops this load
     catch (e) { $("loadBox").hidden = true; status(tx("Dosyalar yüklenemedi: ") + (e && e.message || e)); return; }
+    untickUnloaded(missing);
     summary();
     buildTree();
     if (stale()) return;
+    if (loaded.cancelled) { status(loadCancelledText(loaded)); return; }   // İptal: the loaded files stay, no selection
   }
   // Per sheet row: an object stands for the row when every key cell value of the row appears among its attribute values,
   // under any attribute name (addin-logic.mjs: a weld's ISOKEY-Unique is its pipes' Component Attribute 5);
@@ -2473,9 +2484,15 @@ function showProgress() {
   $("loadArc").style.strokeDashoffset = String(100 - pct);
   $("loadText").textContent = `${job.done} / ${job.total} ....... ${job.current}`;
 }
-// loads [{ id, src, name, bytes }] three at a time with the progress shown; resolves when all are done
-async function loadMany(list) {
-  if (!list.length) return;
+// loads [{ id, src, name, bytes }] three at a time with the progress shown -> { done, total, cancelled } once the loads
+// are over.  The box's İptal button, or isCancelled() answering true, stops the files not started yet; the ones loading
+// finish and the loaded models stay (cancelled: some file was never started).
+async function loadMany(list, { isCancelled = () => false } = {}) {
+  if (!list.length) return { done: 0, total: 0, cancelled: false };
+  const cancel = { asked: false };
+  const stop = $("loadCancel");
+  stop.disabled = false;
+  stop.onclick = () => { cancel.asked = true; stop.disabled = true; status(tx("Yükleme iptal ediliyor...")); };
   job.files.clear();
   for (const it of list) job.files.set(it.src, { name: it.name, bytes: it.bytes || 0, got: 0, built: false });
   Object.assign(job, { done: 0, total: list.length, current: list[0].name, pct: 0, start: performance.now(),
@@ -2490,20 +2507,25 @@ async function loadMany(list) {
   };
   countdown();
   const ticker = setInterval(countdown, 250);
-  const queue = [...list];
-  const worker = async () => {
-    for (let it = queue.shift(); it; it = queue.shift()) {
+  try {
+    return await runQueue(list, async (it) => {
       job.current = it.name;
       showProgress();
       await loadModel(it.id, it.src, it.name);
       job.files.get(it.src).built = true;
       job.done++;
       showProgress();
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
-  clearInterval(ticker);
-  $("loadBox").hidden = true;
+    }, { concurrency: 3, isCancelled: () => cancel.asked || isCancelled() });
+  } finally {
+    clearInterval(ticker);
+    $("loadBox").hidden = true;
+  }
+}
+const loadCancelledText = (r) => tx("Yükleme iptal edildi ({n}/{m} dosya).", { n: r.done, m: r.total });
+// files ticked for a load (show, a section box, Excel data requests) that did not load are unticked again
+function untickUnloaded(ids) {
+  for (const id of ids) if (!models.has(id)) picked.delete(id);
+  refreshChecks();
 }
 const summary = () => status(tx("{n} dosya, {m} eleman", { n: models.size, m: Object.keys(scene.objects).length }));
 
@@ -2524,9 +2546,11 @@ async function sectionFiles(ids, label) {
     for (const id of missing) picked.add(id);
     refreshChecks();
     status(tx("{n} dosya yükleniyor...", { n: missing.length }));
-    await loadMany(missing.map(fileItem));
+    const loaded = await loadMany(missing.map(fileItem));
+    untickUnloaded(missing);
     summary();
     buildTree();
+    if (loaded.cancelled) { status(loadCancelledText(loaded)); return; }
   }
   // every object the files draw, also from models without metadata (a structure model may be one object, no attributes)
   const comps = ids.flatMap((id) => (models.has(id) ? Object.keys(models.get(id).objects) : []));
@@ -2598,10 +2622,11 @@ async function loadSelected() {
   setSelection([]);
   const fresh = [...picked].filter((id) => !models.has(id));
   if (fresh.length) status(tx("{n} dosya yükleniyor...", { n: fresh.length }));
-  await loadMany(fresh.map(fileItem));
+  const loaded = await loadMany(fresh.map(fileItem));
   summary();
   buildTree();
   if (fresh.length) fit();
+  if (loaded.cancelled) status(loadCancelledText(loaded));   // the files left stay ticked: "Seçilenleri yükle" goes on
 }
 
 // ------------------------------------------------------------------------------------ sharing (database)
@@ -2789,8 +2814,14 @@ if (addinMode) {
   if (webview) webview.addEventListener("message", (e) => onAddinMessage(e.data));
   excelData = installExcelData({
     post: addinPost, status, tx, toLogin, canon, items, models, fileItem, attributesOf, scene, reapplyColors, setSelection,
-    showSelection, confirmBytes: ADDIN_CONFIRM_BYTES, xrayOthersOff: () => { xrayOthers = false; },
-    loadMany: (list) => { for (const it of list) picked.add(it.id); refreshChecks(); return loadMany(list); },   // ticked in the tree, as show does
+    showSelection, confirmBytes: ADDIN_CONFIRM_BYTES, confirmFiles: ADDIN_CONFIRM_FILES, xrayOthersOff: () => { xrayOthers = false; },
+    loadMany: async (list, opts) => {    // ticked in the tree, as show does; -> { done, total, cancelled }
+      for (const it of list) picked.add(it.id);
+      refreshChecks();
+      const loaded = await loadMany(list, opts);   // opts.isCancelled: the request was replaced
+      untickUnloaded(list.map((it) => it.id));
+      return loaded;
+    },
     askLoad: (n, bytes) => askLoad(n, bytes, "data"),
     closeQuestion: () => { if (confirmPending) confirmPending(false); },
     showIdle: () => showLoad || Promise.resolve(),
