@@ -8,6 +8,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,18 +19,34 @@ namespace KTechAddons
     {
         const string MutexName = @"Local\K-Tech_addons-update";   // held by a waiting guncelle.ps1
         const long MaxUnpackedBytes = 200L * 1024 * 1024;          // a sane ceiling for the package (today about 1 MB)
+        const long MaxZipBytes = 100L * 1024 * 1024;               // the download itself
+        const long MaxTextBytes = 64 * 1024;                       // version.txt
         const string ReadyText = "Güncelleme hazır: Excel'i kapattığınızda kurulum sorulacak.";
+        const string DownloadingText = "İndiriliyor...";
+        const string TimedOutText = "Güncelleme indirilemedi: süre doldu.";
 
-        // No redirects: the files come from the pane's server address and nowhere else.
+        // No redirects: the files come from the pane's server address and nowhere else.  The time limit of a whole update
+        // is a CancellationToken (UpdateTimeout): HttpClient.Timeout alone ends at the headers with ResponseHeadersRead.
         static readonly HttpClient http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            Timeout = TimeSpan.FromMinutes(10),
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
         };
         static int busy;   // 1 while an update is being downloaded
 
         sealed class UpdateFailed : Exception
         {
             public UpdateFailed(string message) : base(message) { }
+        }
+
+        // 10 minutes for download and staging together; XKT_UPDATE_TIMEOUT_MS (tests) sets another limit.
+        static TimeSpan UpdateTimeout
+        {
+            get
+            {
+                long ms;
+                return long.TryParse(Environment.GetEnvironmentVariable("XKT_UPDATE_TIMEOUT_MS"), out ms) && ms > 0
+                    ? TimeSpan.FromMilliseconds(ms) : TimeSpan.FromMinutes(10);
+            }
         }
 
         public static string StageRoot =>
@@ -42,13 +59,15 @@ namespace KTechAddons
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
             {
                 Log.Write("update already running, request ignored");
+                Report(progress, "downloading", DownloadingText);   // the bar keeps showing the download under way
                 return Task.FromResult(0);
             }
             return Task.Run(async () =>
             {
                 try
                 {
-                    await RunAsync(serverUrl, version, progress).ConfigureAwait(false);
+                    using (var cts = new CancellationTokenSource(UpdateTimeout))
+                        await RunAsync(serverUrl, version, progress, cts.Token).ConfigureAwait(false);
                 }
                 catch (UpdateFailed ex)
                 {
@@ -67,7 +86,7 @@ namespace KTechAddons
             });
         }
 
-        static async Task RunAsync(string serverUrl, string version, Action<string, string> progress)
+        static async Task RunAsync(string serverUrl, string version, Action<string, string> progress, CancellationToken token)
         {
             if (version == null || !Regex.IsMatch(version, @"^\d+(\.\d+){1,3}$"))
                 throw new UpdateFailed("Güncelleme sürümü geçersiz: " + version);
@@ -79,11 +98,11 @@ namespace KTechAddons
                 Report(progress, "ready", ReadyText);
                 return;
             }
-            Report(progress, "downloading", "İndiriliyor...");
+            Report(progress, "downloading", DownloadingText);
             var baseUrl = serverUrl.TrimEnd('/') + "/addin/";
 
             // version.txt: the announced version, and newer than this add-in
-            var remote = (await GetTextAsync(baseUrl + "version.txt").ConfigureAwait(false)).Trim().TrimStart('﻿').Trim();
+            var remote = (await GetTextAsync(baseUrl + "version.txt", token).ConfigureAwait(false)).Trim().TrimStart('\uFEFF').Trim();
             if (remote != version)
                 throw new UpdateFailed("Sunucudaki sürüm (" + remote + ") duyurulan sürümle (" + version + ") aynı değil.");
             if (!DataPlan.IsNewerVersion(remote, AddIn.Version))
@@ -96,7 +115,7 @@ namespace KTechAddons
             var zipPath = Path.Combine(root, version + ".zip");
             try
             {
-                await DownloadAsync(baseUrl + "K-Tech_addons.zip", zipPath).ConfigureAwait(false);
+                await DownloadAsync(baseUrl + "K-Tech_addons.zip", zipPath, token).ConfigureAwait(false);
                 Extract(zipPath, stage);
             }
             finally
@@ -135,34 +154,39 @@ namespace KTechAddons
             }
         }
 
-        static async Task<string> GetTextAsync(string url)
+        static async Task<string> GetTextAsync(string url, CancellationToken token)
         {
-            using (var response = await SendAsync(url).ConfigureAwait(false))
-                return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using (var response = await SendAsync(url, token).ConfigureAwait(false))
+            using (var buffer = new MemoryStream())
+            {
+                await CopyLimitedAsync(response, buffer, MaxTextBytes, token).ConfigureAwait(false);
+                return new UTF8Encoding(false).GetString(buffer.ToArray());
+            }
         }
 
-        static async Task DownloadAsync(string url, string path)
+        static async Task DownloadAsync(string url, string path, CancellationToken token)
         {
-            using (var response = await SendAsync(url).ConfigureAwait(false))
-            using (var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (var response = await SendAsync(url, token).ConfigureAwait(false))
             using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
-                await body.CopyToAsync(file).ConfigureAwait(false);
-            Log.Write("update downloaded " + url + " (" + new FileInfo(path).Length + " bytes)");
+            {
+                var bytes = await CopyLimitedAsync(response, file, MaxZipBytes, token).ConfigureAwait(false);
+                Log.Write("update downloaded " + url + " (" + bytes + " bytes)");
+            }
         }
 
         // GET without caches; any answer but 2xx (a redirect, 401 behind HTTP Basic, 404) fails with its status code.
-        static async Task<HttpResponseMessage> SendAsync(string url)
+        static async Task<HttpResponseMessage> SendAsync(string url, CancellationToken token)
         {
             var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
             HttpResponseMessage response;
             try
             {
-                response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             }
-            catch (TaskCanceledException)
+            catch (OperationCanceledException)
             {
-                throw new UpdateFailed("Güncelleme indirilemedi: süre doldu.");
+                throw new UpdateFailed(TimedOutText);
             }
             catch (HttpRequestException ex)
             {
@@ -176,6 +200,49 @@ namespace KTechAddons
                 throw new UpdateFailed("Güncelleme indirilemedi (" + code + ")");
             }
             return response;
+        }
+
+        // Copies the response body to `target`, at most `max` bytes (a larger Content-Length fails before the copy), until
+        // `token` ends.  .NET Framework's response stream does not stop a pending read for a token, so a cancellation also
+        // disposes the response, which aborts the connection and ends the read.  Returns the number of bytes copied.
+        static async Task<long> CopyLimitedAsync(HttpResponseMessage response, Stream target, long max, CancellationToken token)
+        {
+            var tooBig = "Güncelleme indirilemedi: dosya çok büyük (en çok " + max / (1024 * 1024) + " MB).";
+            if (max < 1024 * 1024) tooBig = "Güncelleme indirilemedi: dosya çok büyük.";
+            var declared = response.Content.Headers.ContentLength;
+            if (declared > max) throw new UpdateFailed(tooBig);
+            long total = 0;
+            try
+            {
+                using (token.Register(() => response.Dispose()))
+                using (var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                {
+                    var buffer = new byte[81920];
+                    while (true)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var n = await body.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                        if (n == 0) break;
+                        total += n;
+                        if (total > max) throw new UpdateFailed(tooBig);
+                        await target.WriteAsync(buffer, 0, n, token).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (UpdateFailed)
+            {
+                throw;
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                throw new UpdateFailed(TimedOutText);
+            }
+            catch (Exception ex) when (ex is IOException || ex is HttpRequestException || ex is ObjectDisposedException
+                || ex is System.Net.WebException)
+            {
+                throw new UpdateFailed("Güncelleme indirilemedi: " + (ex.InnerException ?? ex).Message);
+            }
+            return total;
         }
 
         // Checks the entry list (expected files, no unsafe names), then extracts every entry into a fresh `stage`, each one
