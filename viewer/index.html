@@ -199,11 +199,17 @@
   #bgDlg .row > span { flex: 1; }
   #bgDlg input[type=color] { width: 54px; height: 26px; padding: 0 2px; }
   #bgPreview { height: 54px; border-radius: 4px; border: 1px solid var(--line); margin-top: 6px; }
-  /* attribute table (☰ in the Öznitelikler panel): docked at the bottom, the model stays visible above it; below the
-     load box (25) and the load question (30), so a load started from it shows its progress and İptal */
-  #attrTable { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 24; box-sizing: border-box;
+  /* attribute table (☰ in the Öznitelikler panel): opens docked above the bottom toolbar (#bar), the model stays visible
+     above it; moved by its title row, sized by its lower right corner (lib/attr-table-ui.mjs places it); below the load
+     box (25) and the load question (30), so a load started from it shows its progress and İptal */
+  #attrTable { position: fixed; left: 8px; bottom: 58px; z-index: 24; box-sizing: border-box;
                width: min(1180px, calc(100vw - 16px)); height: max(240px, min(54vh, 640px)); display: flex; flex-direction: column; gap: 5px;
+               min-width: min(420px, calc(100vw - 16px)); min-height: min(200px, calc(100vh - 16px));
+               max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); resize: both; overflow: hidden;
                background: var(--panel); color: var(--ink); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  #attrTable .at-top { cursor: move; touch-action: none; }
+  #attrTable .at-top button, #attrTable .at-top input { cursor: pointer; }
+  #attrTable.at-moving { user-select: none; }
   #attrTable[hidden], #attrTable [hidden] { display: none !important; }   /* over the display of .at-pane, .at-bar ... */
   #attrTable .at-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   #attrTable .at-top h2 { margin: 0; font-size: 15px; color: var(--accent); }
@@ -222,9 +228,11 @@
   #attrTable .at-grid { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 4px; position: relative; }
   #attrTable .at-head { position: sticky; top: 0; z-index: 1; background: var(--panel); }
   #attrTable .at-hrow, #attrTable .at-frow, #attrTable .at-row { display: grid; grid-template-columns: var(--at-cols); }
-  #attrTable .at-h { padding: 3px 6px; font-weight: 600; color: var(--accent); cursor: pointer; user-select: none; white-space: nowrap;
+  #attrTable .at-h { position: relative; padding: 3px 6px; font-weight: 600; color: var(--accent); cursor: pointer; user-select: none; white-space: nowrap;
                      overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); }
   #attrTable .at-h:hover { background: rgba(127, 180, 238, .2); }
+  #attrTable .at-rz { position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: col-resize; touch-action: none; }
+  #attrTable .at-rz:hover, #attrTable .at-rz.on { background: var(--accent); opacity: .6; }
   #attrTable .at-frow > div { padding: 2px 3px; border-bottom: 1px solid var(--line); }
   #attrTable .at-frow input { width: 100%; box-sizing: border-box; min-width: 0; padding: 2px 4px; }
   #attrTable .at-body { position: relative; }
@@ -344,7 +352,7 @@
 </div>
 <div id="colorPop" hidden></div>
 <div id="attrTable" hidden>
-  <div class="at-top">
+  <div class="at-top" title="Sürükleyerek taşıyın · çift tık: ilk yerine ve boyutuna döner · boyut: sağ alt köşeden">
     <h2>Öznitelik listesi</h2>
     <span class="at-tabs"><button data-tab="loaded">Yüklü bileşenler</button><button data-tab="index">Dizin</button></span>
     <span style="flex:1"></span>
@@ -600,16 +608,18 @@ function fit(aabb, done) {
   viewer.camera.up = [0, 1, 0];
   viewer.cameraFlight.flyTo({ aabb: a, duration: 0.6 }, done);
 }
-/** Fits `ids` into the part of the view above `cover` (an element docked over the lower part of the canvas: the
- *  attribute table): the usual fit, then the camera backs off by (view height / free height) and moves down along its
- *  up vector, so the components sit in the middle of the free part instead of behind the element. */
+/** Fits `ids` into the part of the view left free by `cover` (an element over the canvas: the attribute table, which can
+ *  be moved): the larger of the parts above and below it.  The usual fit, then the camera backs off by (view height /
+ *  free height) and moves along its up vector, so the components sit in the middle of the free part, not behind it. */
 function fitAbove(ids, cover) {
   ids = [...ids].filter((id) => scene.objects[id]);
   if (!ids.length) return;
   fit(scene.getAABB(ids), () => {
     const cr = $("view").getBoundingClientRect(), dr = cover.getBoundingClientRect();
-    const H = cr.height, free = Math.min(H, Math.max(0, dr.top - cr.top));
-    if (cover.hidden || free >= H * 0.95 || free < 80) return;      // nothing covered, or too little room above it
+    const H = cr.height;
+    const above = Math.min(H, Math.max(0, dr.top - cr.top)), below = Math.min(H, Math.max(0, cr.bottom - dr.bottom));
+    const free = Math.max(above, below), dir = above >= below ? 1 : -1;   // 1: the free part is above the element
+    if (cover.hidden || free >= H * 0.95 || free < 80) return;      // nothing covered, or too little room beside it
     const cam = viewer.camera;
     const k = H / free;
     const f = viewDirection();
@@ -626,7 +636,7 @@ function fitAbove(ids, cover) {
       worldH = (2 * dist) / p5;
       eye = look.map((v, i) => v - f[i] * dist);
     }
-    const sh = ((H - free) / 2) * (worldH / H);     // canvas centre -> centre of the free part, in world units
+    const sh = dir * ((H - free) / 2) * (worldH / H);   // canvas centre -> centre of the free part, in world units
     viewer.cameraFlight.flyTo({ look: look.map((v, i) => v - u[i] * sh), eye: eye.map((v, i) => v - u[i] * sh), up: cam.up,
                                 duration: 0.3, ...(orthoScale ? { orthoScale } : {}) });
   });
@@ -2651,6 +2661,11 @@ const fileItem = (id) => ({ id, src: items.get(id).src || "api/xkt/" + id, name:
 attrTable = installAttrTable({
   tx, status, toLogin, canon, scene, attributesOf, fields: () => panelSettings.fields, picked3d, setSelection, xlsxBlob,
   fitSelection: () => fitAbove(picked3d, $("attrTable")),     // in the part of the view the table leaves free
+  addinMode,                           // its place, size and column widths are remembered apart in the Excel pane
+  dockBottom: () => {                  // px from the bottom of the window: it opens just above the toolbar
+    const r = $("bar").getBoundingClientRect();
+    return $("bar").hidden || !r.height ? 8 : Math.max(8, Math.round(innerHeight - r.top + 6));
+  },
   items, isLoaded: (id) => models.has(id),
   // one load at a time: not while another load, a show request, a load question or an Excel data request is going on
   loadBusy: () => !$("loadBox").hidden || showRunning || !!confirmPending || !!tableLoad || !!(excelData && excelData.isBusy()),

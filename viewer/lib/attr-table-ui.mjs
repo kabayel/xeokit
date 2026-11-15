@@ -5,7 +5,11 @@
 //                       select / fit in the model, "Süzülenleri seç", Excel export of the filtered + sorted rows.
 //   "Dizin"             the key attribute values of attribute-index.json (GET api/index/values, paged); a row click loads
 //                       the files holding that value.
-// The dialog does not cover the whole page: the model stays visible (and clickable) above it.  Only the visible rows are in
+// The dialog does not cover the whole page: the model stays visible (and clickable) around it.  It opens docked above
+// the bottom toolbar; its title row moves it, its lower right corner sizes it (CSS resize), a double click on the title
+// row puts it back.  Columns start as wide as their longest value (up to FIT_MAX); a header edge drags one column wider
+// or narrower, a double click on it fits the column again.  Place, size and dragged widths are kept in localStorage
+// (apart for the Excel pane).  Only the visible rows are in
 // the DOM (fixed row height, a spacer, re-render on scroll).  Every text from the model or the server goes in by textContent.
 // The page hands its internals in through `ctx` (see installAttrTable).
 import { buildRows, filterRows, sortRows, visibleWindow } from "./attr-table.mjs";
@@ -17,6 +21,12 @@ const FILTER_MS = 150;                                     // column filter debo
 const SEARCH_MS = 300;                                     // index search debounce (a server request)
 const PAGE = 100;                                          // index rows per request ("Daha fazla" fetches the next page)
 const CHUNK = 500;                                         // components read per step while the table is built (a pause every ~40 ms)
+const BOX_KEY = "pyiviewcad.xkt.attrTable.box";           // localStorage (+ ".addin" in the Excel pane): { left, top, width, height }
+const COLS_KEY = "pyiviewcad.xkt.attrTable.cols.";        // localStorage (+ grid name, + ".addin"): { column label: px } dragged
+const FIT_MIN = 60, FIT_MAX = 520;                         // px: a column fitted to its content
+const COL_MIN = 40, COL_MAX = 1600;                        // px: a column dragged by its header edge
+const FIT_SAMPLES = 200;                                   // the longest values measured per column (by length first)
+const MARGIN = 8;                                          // px the dialog keeps from the window edges
 
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");    // 69 086
 const el = (tag, cls, text) => {
@@ -26,11 +36,27 @@ const el = (tag, cls, text) => {
   return e;
 };
 const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function readJson(key) {
+  try { const v = JSON.parse(localStorage.getItem(key) || "null"); return v && typeof v === "object" ? v : null; } catch { return null; }
+}
+function writeJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage off */ } }
+let measureCtx = null;
+/** px width of each text in the computed font of `ref`. */
+function textWidth(ref, texts) {
+  measureCtx = measureCtx || document.createElement("canvas").getContext("2d");
+  const cs = getComputedStyle(ref);
+  measureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  let w = 0;
+  for (const t of texts) w = Math.max(w, measureCtx.measureText(t).width);
+  return w;
+}
 
 /**
  * A fixed-row-height virtual grid inside `host` (an element that scrolls).  rows: [{ cells: string[] }] (not copied).
  * opts: { filters: bool, sortable: bool, emptyText() -> string, onRowClick(index, event), onFilter(col, text),
- *         onSort(col), rowClass(index) -> string, cellTitle(row, col) -> string }
+ *         onSort(col), rowClass(index) -> string, cellTitle(row, col) -> string, widthKey (localStorage key of the
+ *         dragged column widths), tx }
  */
 function virtualGrid(host, opts) {
   const inner = el("div", "at-inner");
@@ -46,17 +72,82 @@ function virtualGrid(host, opts) {
   inner.append(head, body, empty);
   host.replaceChildren(inner);
   let rows = [], heads = [], shown = "", frame = 0;
+  let labels = [], widths = [], fitRows = [];              // fitRows: the rows the columns were last fitted to
+  const dragged = readJson(opts.widthKey) || {};           // label -> px, the widths set by hand
 
-  function setColumns(labels, minWidth = 110) {
-    inner.style.setProperty("--at-cols", `repeat(${labels.length}, minmax(${minWidth}px, 1fr))`);
-    inner.style.minWidth = labels.length * minWidth + "px";
+  /** Every column its own width; the last one also takes what is left of the grid; wider than the grid: it scrolls. */
+  function applyWidths() {
+    const n = widths.length;
+    inner.style.setProperty("--at-cols", widths.map((w, i) => (i === n - 1 ? `minmax(${w}px, 1fr)` : w + "px")).join(" "));
+    inner.style.minWidth = widths.reduce((sum, w) => sum + w, 0) + "px";
+  }
+  /** Width of column c fitted to its header and its longest values among `list` (the longest by length are measured). */
+  function fitWidth(c, list) {
+    let longest = 0;
+    for (const r of list) { const n = (r.cells[c] || "").length; if (n > longest) longest = n; }
+    const texts = [];
+    if (longest) {
+      const cut = Math.floor(longest * 0.7);
+      for (const r of list) {
+        const v = r.cells[c] || "";
+        if (v.length >= cut) { texts.push(v); if (texts.length >= FIT_SAMPLES) break; }
+      }
+    }
+    const cellW = texts.length ? textWidth(host, texts) + 14 : 0;            // padding 6 + 6, border, rounding
+    const headW = heads[c] ? textWidth(heads[c], [labels[c] + " ▲"]) + 22 : 0; // + the resize edge
+    return Math.ceil(clamp(Math.max(cellW, headW), FIT_MIN, FIT_MAX));
+  }
+  /** The columns not set by hand take the width of their content in `list`. */
+  function fitColumns(list) {
+    fitRows = list;
+    widths = labels.map((label, c) => dragged[label] || fitWidth(c, list));
+    applyWidths();
+  }
+  function saveDragged() { if (opts.widthKey) writeJson(opts.widthKey, dragged); }
+  /** The drag edge at the right of header i: drag = width, double click = fitted to the content again. */
+  function resizeEdge(i) {
+    const edge = el("span", "at-rz");
+    edge.title = opts.tx ? opts.tx("Sürükleyin: sütun genişliği · çift tık: içeriğe sığdır") : "";
+    edge.addEventListener("click", (e) => e.stopPropagation());              // not a sort
+    edge.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      edge.setPointerCapture(e.pointerId);
+      edge.classList.add("on");
+      const x0 = e.clientX, w0 = widths[i];
+      const move = (m) => { widths[i] = Math.round(clamp(w0 + m.clientX - x0, COL_MIN, COL_MAX)); applyWidths(); };
+      const up = () => {
+        edge.removeEventListener("pointermove", move);
+        edge.classList.remove("on");
+        if (widths[i] !== w0) { dragged[labels[i]] = widths[i]; saveDragged(); }
+      };
+      edge.addEventListener("pointermove", move);
+      edge.addEventListener("pointerup", up, { once: true });
+      edge.addEventListener("pointercancel", up, { once: true });
+    });
+    edge.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      delete dragged[labels[i]];
+      saveDragged();
+      widths[i] = fitWidth(i, fitRows);
+      applyWidths();
+    });
+    return edge;
+  }
+
+  function setColumns(next, minWidth = 110) {
+    labels = next;
     heads = labels.map((label, i) => {
       const h = el("div", "at-h");
-      h.append(el("span", "", label), el("span", "at-arrow"));
+      h.append(el("span", "", label), el("span", "at-arrow"), resizeEdge(i));
       h.title = label;
       if (opts.sortable) h.onclick = () => opts.onSort(i);
       return h;
     });
+    widths = labels.map((label) => dragged[label] || minWidth);
+    fitRows = [];
+    applyWidths();
     hrow.replaceChildren(...heads);
     frow.replaceChildren(...labels.map((label, i) => {
       const cell = el("div");
@@ -71,7 +162,7 @@ function virtualGrid(host, opts) {
   }
   /** ▲ / ▼ on the sorted column (dir "asc" | "desc" | null). */
   function setSort(col, dir) {
-    heads.forEach((h, i) => { h.lastChild.textContent = i === col && dir ? (dir === "asc" ? " ▲" : " ▼") : ""; });
+    heads.forEach((h, i) => { h.querySelector(".at-arrow").textContent = i === col && dir ? (dir === "asc" ? " ▲" : " ▼") : ""; });
   }
   function setRows(next) {
     rows = next;
@@ -113,7 +204,7 @@ function virtualGrid(host, opts) {
     if (line) opts.onRowClick(Number(line.dataset.i), e);
   });
   const filterInputs = () => [...frow.querySelectorAll("input")];
-  return { setColumns, setSort, setRows, render, filterInputs, scrollTop: () => { host.scrollTop = 0; host.scrollLeft = 0; } };
+  return { setColumns, fitColumns, setSort, setRows, render, filterInputs, scrollTop: () => { host.scrollTop = 0; host.scrollLeft = 0; } };
 }
 
 /**
@@ -121,7 +212,8 @@ function virtualGrid(host, opts) {
  *   picked3d (Set), setSelection(ids), fitSelection() (into the part of the view the dialog leaves free), xlsxBlob, items (file id -> tree item), isLoaded(fileId),
  *   loadBusy() -> bool (a load, a show request, a load question or an Excel data request is going on), loadFiles(ids) -> { done, total, cancelled } (ticks them in the tree, loads
  *   with the progress box and its İptal), askLoad(n, bytes) -> Promise<bool>, confirmBytes, confirmFiles,
- *   keyAttributes() -> [name], hasIndex (the XKT server's api/index/values is there), openFields() (the ⚙ dialog) }.
+ *   keyAttributes() -> [name], hasIndex (the XKT server's api/index/values is there), openFields() (the ⚙ dialog),
+ *   addinMode (bool: the place, size and widths are kept apart), dockBottom() -> px (the default place: above the toolbar) }.
  * Returns { open(), close(), isOpen(), selectionChanged(), fieldsChanged() }.
  */
 export function installAttrTable(ctx) {
@@ -131,6 +223,7 @@ export function installAttrTable(ctx) {
   let tab = "loaded";
   try { const saved = localStorage.getItem(TAB_KEY); if (saved === "loaded" || saved === "index") tab = saved; } catch { /* storage off */ }
   if (!ctx.hasIndex) { tab = "loaded"; dlg.querySelector('[data-tab="index"]').hidden = true; }
+  const suffix = ctx.addinMode ? ".addin" : "";
 
   // ---- "Yüklü bileşenler" ------------------------------------------------------------------------------------------
   let scope = "all";                   // "all" | "selected" (a snapshot of picked3d taken when the table is built)
@@ -144,7 +237,7 @@ export function installAttrTable(ctx) {
   let filterTimer = 0;
 
   const grid = virtualGrid($("atGrid"), {
-    filters: true, sortable: true, filterPlaceholder: tx("Süz..."),
+    filters: true, sortable: true, filterPlaceholder: tx("Süz..."), widthKey: COLS_KEY + "loaded" + suffix, tx,
     emptyText: () => (building ? tx("Hazırlanıyor...") : base.length ? tx("Süzgece uyan satır yok.")
       : scope === "selected" ? tx("Seçili bileşen yok.") : tx("Yüklü bileşen yok.")),
     rowClass: (i) => (ctx.picked3d.has(view[i].id) ? "sel" : ""),
@@ -247,6 +340,7 @@ export function installAttrTable(ctx) {
     building = false;
     built = true;
     base = rows;
+    grid.fitColumns(rows);
     anchorId = null;
     resort();
   }
@@ -276,6 +370,7 @@ export function installAttrTable(ctx) {
   let searchTimer = 0;
   let loadingFiles = false;
   const idxGrid = virtualGrid($("atIdxGrid"), {
+    widthKey: COLS_KEY + "index" + suffix, tx,
     emptyText: () => idx.message || tx("Eşleşen değer yok."),
     cellTitle: (row, col) => (col === 3 ? row.files.map((f) => f.path || f.name).join("\n") : row.cells[col]),
     onRowClick: (i) => loadValue(idx.rows[i]),
@@ -338,6 +433,7 @@ export function installAttrTable(ctx) {
     }
     idx.total = Number(body.total) || 0;
     idx.building = !!body.building;
+    idxGrid.fitColumns(idx.rows);
     idxGrid.setRows(idx.rows);
     idxInfo();
   }
@@ -369,6 +465,75 @@ export function installAttrTable(ctx) {
   $("atMore").onclick = () => fetchPage(idx.rows.length);
 
   // ---- dialog ------------------------------------------------------------------------------------------------------
+  // Placed by left / top / width / height in px once open (no transform, so the CSS resize corner follows the mouse).
+  // Saved: the place after a move, the size after a resize; what is not saved comes from the default (above the toolbar).
+  const boxKey = BOX_KEY + suffix;
+  let saved = readJson(boxKey) || {};
+  let placing = false;                                       // the dialog's own size changes (not the user's resize)
+  const num = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+  function place() {
+    placing = true;
+    const s = dlg.style;
+    s.width = num(saved.width) ? saved.width + "px" : "";
+    s.height = num(saved.height) ? saved.height + "px" : "";
+    s.bottom = s.top = s.left = "";
+    const r = dlg.getBoundingClientRect();
+    const w = Math.min(r.width, innerWidth - 2 * MARGIN), h = Math.min(r.height, innerHeight - 2 * MARGIN);
+    let left, top;
+    if (Number.isFinite(saved.left) && Number.isFinite(saved.top)) { left = saved.left; top = saved.top; }
+    else { left = (innerWidth - w) / 2; top = innerHeight - ctx.dockBottom() - h; }
+    s.left = Math.round(clamp(left, MARGIN, Math.max(MARGIN, innerWidth - w - MARGIN))) + "px";
+    s.top = Math.round(clamp(top, MARGIN, Math.max(MARGIN, innerHeight - h - MARGIN))) + "px";
+    s.bottom = "auto";
+    requestAnimationFrame(() => { placing = false; });
+  }
+  function keepInside() { if (!dlg.hidden) place(); }
+  addEventListener("resize", keepInside);
+  let sizeTimer = 0;
+  new ResizeObserver(() => {                                 // the CSS resize corner: keep the new size
+    if (dlg.hidden || placing) return;
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(() => {
+      // the inline size the corner wrote (not the shown one: max-width / max-height shrink it in a narrow window, and
+      // that must not become the saved size)
+      const width = parseFloat(dlg.style.width), height = parseFloat(dlg.style.height);
+      if (dlg.hidden || !num(width) || !num(height) || (width === saved.width && height === saved.height)) return;
+      saved = { ...saved, width: Math.round(width), height: Math.round(height) };
+      writeJson(boxKey, saved);
+    }, 300);
+  }).observe(dlg);
+  const titleRow = dlg.querySelector(".at-top");
+  const handleTarget = (t) => t instanceof Element && !t.closest("button, input, select, label, a");
+  titleRow.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !handleTarget(e.target)) return;
+    e.preventDefault();
+    titleRow.setPointerCapture(e.pointerId);
+    dlg.classList.add("at-moving");
+    const r = dlg.getBoundingClientRect(), x0 = e.clientX - r.left, y0 = e.clientY - r.top;
+    const move = (m) => {
+      dlg.style.left = Math.round(clamp(m.clientX - x0, MARGIN, Math.max(MARGIN, innerWidth - r.width - MARGIN))) + "px";
+      dlg.style.top = Math.round(clamp(m.clientY - y0, MARGIN, Math.max(MARGIN, innerHeight - r.height - MARGIN))) + "px";
+    };
+    const up = () => {
+      titleRow.removeEventListener("pointermove", move);
+      dlg.classList.remove("at-moving");
+      const now = dlg.getBoundingClientRect();
+      if (Math.round(now.left) !== Math.round(r.left) || Math.round(now.top) !== Math.round(r.top)) {
+        saved = { ...saved, left: Math.round(now.left), top: Math.round(now.top) };
+        writeJson(boxKey, saved);
+      }
+    };
+    titleRow.addEventListener("pointermove", move);
+    titleRow.addEventListener("pointerup", up, { once: true });
+    titleRow.addEventListener("pointercancel", up, { once: true });
+  });
+  titleRow.addEventListener("dblclick", (e) => {                 // back to the default place and size
+    if (!handleTarget(e.target)) return;
+    saved = {};
+    try { localStorage.removeItem(boxKey); } catch { /* storage off */ }
+    place();
+  });
+
   function showTab(next) {
     tab = next;
     try { localStorage.setItem(TAB_KEY, tab); } catch { /* storage off */ }
@@ -411,6 +576,7 @@ export function installAttrTable(ctx) {
   function open() {
     if (!dlg.hidden) return;
     dlg.hidden = false;
+    place();
     fieldsKey = "";                      // the column filters and the sort start empty on every open
     for (const radio of dlg.querySelectorAll('input[name="atScope"]')) radio.checked = radio.value === scope;
     built = false;

@@ -454,6 +454,8 @@
     ["Model değişti", "The model changed", "Модель изменилась"],
     ["Seçim değişti", "The selection changed", "Выбор изменился"],
     ["Satıra tıklayın: bileşen modelde seçilir ve gösterilir. Ctrl+tık ekler / çıkarır, Shift+tık aralık seçer. Başlığa tıklamak sıralar.", "Click a row: the component is selected and shown in the model. Ctrl+click adds / removes, Shift+click selects a range. Click a header to sort.", "Щёлкните строку: компонент выбирается и показывается в модели. Ctrl+щелчок добавляет / убирает, Shift+щелчок выбирает диапазон. Щелчок по заголовку сортирует."],
+    ["Sürükleyerek taşıyın · çift tık: ilk yerine ve boyutuna döner · boyut: sağ alt köşeden", "Drag to move · double click: back to its first place and size · size: lower right corner", "Перетащите, чтобы переместить · двойной щелчок: прежнее место и размер · размер: правый нижний угол"],
+    ["Sürükleyin: sütun genişliği · çift tık: içeriğe sığdır", "Drag: column width · double click: fit to content", "Перетащите: ширина столбца · двойной щелчок: по содержимому"],
     ["Hazırlanıyor...", "Preparing...", "Подготовка..."],
     ["Süzgece uyan satır yok.", "No row matches the filter.", "Нет строк, подходящих под фильтр."],
     ["Seçili bileşen yok.", "No component selected.", "Нет выбранных компонентов."],
