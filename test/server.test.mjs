@@ -402,6 +402,7 @@ describe("database", { skip: noDb }, () => {
       assert.equal((await u3.put(`/api/views/${token}/thumb`, { thumb: JPEG_URL })).status, 403);
       assert.equal((await u2.put(`/api/views/${token}/thumb`, { thumb: JPEG_URL })).status, 403);   // a recipient is not the owner
       assert.equal((await c.put(`/api/views/${token}/thumb`, { thumb: "data:text/plain;base64,AAAA" })).status, 400);
+      assert.equal((await c.put(`/api/views/${token}/thumb`, null)).status, 400);        // a JSON null body is a missing thumb, not a 500
       assert.equal((await c.put(`/api/views/${token}/thumb`, { thumb: JPEG_URL })).status, 200);
       assert.equal((await c.put(`/api/views/${token}/thumb`, { thumb: JPEG_URL })).status, 409);
       const img = await c.get(`/api/views/${token}/thumb`);
@@ -516,8 +517,10 @@ describe("database", { skip: noDb }, () => {
     test("an old row (only the old columns) lists and opens; a restart adds its file paths to the search text", async () => {
       const file = (await c.get("/api/tree")).json.folders[0].items[0];
       const token = "oldrow" + Date.now().toString(36).padEnd(12, "0");
+      await sql("alter table shared_views drop column file_count");      // a database from before the column: the schema adds and fills it
       await sql("insert into shared_views (token, owner_id, name, view) values ($1, $2, $3, $4)",
                 [token, adminId, "Eski görünüm", JSON.stringify({ files: [file.id], levels: [], colors: {}, hidden: [], selected: [], xray: false, camera: null })]);
+      await sql(read("db", "init", "005-shared-view-sharing.sql"));
       const row = (await list(c, "scope=mine")).rows.find((v) => v.token === token);
       assert.ok(row);
       assert.equal(row.note, "");

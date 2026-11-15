@@ -21,6 +21,11 @@ BEGIN
         ALTER TABLE shared_views ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
         UPDATE shared_views SET updated_at = created_at;          -- old rows: their last change was their creation
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'shared_views' AND column_name = 'file_count') THEN
+        ALTER TABLE shared_views ADD COLUMN file_count int NOT NULL DEFAULT 0;
+        -- old rows: count the files once (the list reads this column instead of parsing every view's JSON)
+        UPDATE shared_views SET file_count = coalesce(CASE WHEN json_typeof(view -> 'files') = 'array' THEN json_array_length(view -> 'files') END, 0);
+    END IF;
 END $$;
 
 -- the recipients of 'users' views (never the owner) and when each first opened it (null: unread, the toolbar counter)
@@ -53,5 +58,6 @@ COMMENT ON COLUMN shared_views.note IS 'What the view shows, at least 20 charact
 COMMENT ON COLUMN shared_views.access IS '''link'': any logged-in user with the link; ''users'': the owner and the rows of shared_view_users.';
 COMMENT ON COLUMN shared_views.search_text IS 'Folded name, note, owner display name and username, a newline, then the relative file paths.';
 COMMENT ON COLUMN shared_views.updated_at IS 'The last change of name, note or sharing.';
+COMMENT ON COLUMN shared_views.file_count IS 'The number of files of the view, set when it is saved (the list does not parse the view).';
 COMMENT ON TABLE shared_view_users IS 'Recipients of ''users'' views; opened_at null: not opened yet (counted on the Paylaşımlar button).';
 COMMENT ON TABLE shared_view_thumbs IS 'One JPEG preview per view, served with the same access rule as the view.';

@@ -119,9 +119,11 @@ function connectDb() {
       pool = p; dbError = null;
       console.log(`database ready: ${process.env.PGDATABASE || "DATABASE_URL"} [login + sharing]`);
       // views saved before search_text existed get their file paths, once, in the background (requests do not wait)
-      sharedViews.fillSearchPaths(p, pathsOf)
-        .then((n) => { if (n) console.log(`shared views: search text filled for ${n} older views`); })
-        .catch((e) => console.error("shared views search fill:", e.message || e));
+      // (not with an empty file index: an unreachable or empty models folder would mark old rows as filled, without paths, for good)
+      if (index.size)
+        sharedViews.fillSearchPaths(p, pathsOf)
+          .then((n) => { if (n) console.log(`shared views: search text filled for ${n} older views`); })
+          .catch((e) => console.error("shared views search fill:", e.message || e));
     } catch (e) {
       dbError = String(e.message || e);
       console.error(`cannot use the database (${dbError}); checking again on the next request` +
@@ -535,7 +537,7 @@ async function sharedViewRoutes(req, res, url, route, session) {
     } catch (e) { sendJson(res, e.status || 500, { error: String(e.message || e) }); }
     return true;
   }
-  if (thumb && m === "PUT") return answer(async () => sharedViews.putThumb(pool, session, token, (await readBody(req, 400 * 1024)).thumb));
+  if (thumb && m === "PUT") return answer(async () => sharedViews.putThumb(pool, session, token, (await readBody(req, 400 * 1024))?.thumb));
   if (!thumb && m === "PATCH") return answer(async () => sharedViews.patchView(pool, session, token, await readBody(req, 64 * 1024)));
   if (!thumb && m === "DELETE") return answer(() => sharedViews.deleteView(pool, session, token));
   return false;

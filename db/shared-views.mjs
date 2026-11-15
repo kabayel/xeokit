@@ -144,8 +144,8 @@ export async function createView(pool, session, body, pathsOf) {
     const users = access === "users" ? await activeRecipients(db, session, body.users) : [];
     if (access === "users" && !users.length) throw fail(400, NO_USERS);
     const { rows } = await db.query(
-      "insert into shared_views (token, owner_id, name, view, note, access, search_text) values ($1, $2, $3, $4, $5, $6, $7) returning id",
-      [token, session.userId, name, view, note, access, search]);
+      "insert into shared_views (token, owner_id, name, view, note, access, search_text, file_count) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id",
+      [token, session.userId, name, view, note, access, search, view.files.length]);
     const id = rows[0].id;
     if (users.length)
       await db.query("insert into shared_view_users (view_id, user_id) select $1::bigint, u from unnest($2::bigint[]) as u", [id, users]);
@@ -184,7 +184,7 @@ export async function listViews(pool, session, { scope, q, offset, limit } = {})
   const { rows: [{ n }] } = await pool.query(`select count(*) as n from ${from} where ${where}`, params);
   const { rows } = await pool.query(
     "select s.id, s.token, s.name, s.note, s.access, s.created_at, s.updated_at, u.username, u.display_name, " +
-    "coalesce(case when json_typeof(s.view -> 'files') = 'array' then json_array_length(s.view -> 'files') end, 0) as file_count, " + thumbExists + " as has_thumb" +
+    "s.file_count, " + thumbExists + " as has_thumb" +
     (mine ? "" : ", r.shared_at, r.opened_at") +
     ` from ${from} join users u on u.id = s.owner_id where ${where}` +
     (mine ? " order by s.updated_at desc, s.id desc" : " order by r.shared_at desc, s.id desc") +
@@ -310,7 +310,9 @@ export async function fillSearchPaths(pool, pathsOf) {
     for (const r of rows) {
       const files = Array.isArray(r.files) ? r.files.map(String) : [];
       const search = searchText({ name: r.name, note: r.note, ownerName: r.display_name, username: r.username }, pathsOf(files));
-      const u = await pool.query("update shared_views set search_text = $2 where id = $1 and strpos(search_text, chr(10)) = 0", [r.id, search]);
+      // name and note must still be the ones read above: a PATCH in between wrote its own search text, keep it
+      const u = await pool.query("update shared_views set search_text = $2 where id = $1 and name = $3 and note = $4 and strpos(search_text, chr(10)) = 0",
+                                 [r.id, search, r.name, r.note]);
       filled += u.rowCount;
     }
     if (rows.length < FILL_BATCH) return filled;

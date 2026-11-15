@@ -337,6 +337,8 @@ export function installShares(ctx) {
     if (!ctx.me) return;
     setTab(startTab(unread, storedTab()));
     listMsg.replaceChildren();
+    clearTimeout(searchTimer);
+    listQ.value = "";                                               // a reopened list does not sit under an old query
     big.hidden = true;
     list.hidden = false;
     load(true);
