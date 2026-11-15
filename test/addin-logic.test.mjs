@@ -179,6 +179,13 @@ test("parseNumber: decimal and thousands separators, units, rejects", () => {
   for (const s of ["", "-", "N/A", "kg", "1e3", null, undefined, true, NaN]) assert.equal(parseNumber(s), null, String(s));
 });
 
+test("parseNumber: thousands groups of exactly 3 digits, units without digits (R11)", () => {
+  for (const [s, n] of [["1.250.000", 1250000], ["1,234,567.8", 1234567.8], ["1.234.567,8", 1234567.8], ["12.5 kg", 12.5],
+                        ["1200 mm", 1200], ["12,5kg", 12.5]]) assert.equal(parseNumber(s), n, s);
+  for (const s of ["15.11.2026", "1.5.2", "1.2,5", "1,250.000,5", "6-P-1001", "10\"-P-1001-A1", "2026-11-15", "3x2", "3 X 2",
+                   "1/2", "12 - 3"]) assert.equal(parseNumber(s), null, s);
+});
+
 test("decimalsOf counts digits after the decimal separator", () => {
   assert.equal(decimalsOf("12,50"), 2);
   assert.equal(decimalsOf(3), 0);
@@ -207,6 +214,13 @@ test("defaultMode: sum only when all non-empty values parse", () => {
   assert.equal(defaultMode(["1", "2,5", ""]), "sum");
   assert.equal(defaultMode(["1", "N/A"]), "list");
   assert.equal(defaultMode(["", null]), "list");
+});
+
+test("defaultMode: dates and line tags are listed, not summed", () => {
+  assert.equal(defaultMode(["15.11.2026", "16.11.2026"]), "list");
+  assert.equal(defaultMode(["2026-11-15"]), "list");
+  assert.equal(defaultMode(["6-P-1001", "10\"-P-1001-A1"]), "list");
+  assert.equal(defaultMode(["12.5 kg", "1.250.000"]), "sum");
 });
 
 test("aggregateRows: sums, skipped, lists, missing attribute", () => {

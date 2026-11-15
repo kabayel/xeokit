@@ -209,23 +209,32 @@ export function matchObjectsToRows(objects, rowMatches, canonFn = canon) {
 // ---- viewer side: exact row matching, number reading, totals, batching (Excel data, E1-E3) ----------------------------
 
 // Reads a number off the front of a cell: "12,5", "12.5 kg", "1.250,5", "1,250.5" ("1,250" is 1.25).  Returns
-// { n, decimals } or null.  When both separators appear the last one is the decimal separator; a single kind that
-// repeats is a thousands separator; a single "," or "." once is the decimal separator.
+// { n, decimals } or null.  When both separators appear the last one is the decimal separator (used once) and the other
+// is the thousands separator; a single kind that repeats is a thousands separator; a single "," or "." once is the
+// decimal separator.  Thousands separators are accepted only when every group after the first has exactly 3 digits
+// ("1.250.000", "1,234,567.8"; "1.5.2" and "15.11.2026" are not numbers).  A trailing unit is accepted only when it has
+// no digits and does not start with "-", "/" or "x" ("12.5 kg", "1200 mm"; "6-P-1001", "2026-11-15", "3x2", "1/2" are
+// not numbers).
 function readNumber(v) {
   if (typeof v === "number") return Number.isFinite(v) ? { n: v, decimals: (String(v).split(".")[1] || "").replace(/e.*/i, "").length } : null;
   if (typeof v !== "string") return null;
   const m = /^\s*([-+]?)(\d+(?:[.,]\d+)*)(.*)$/s.exec(v);
   if (!m) return null;
-  const rest = m[3];
-  if (/^[.,\d]/.test(rest) || /^e[+-]?\d/i.test(rest)) return null;          // "1e3" and "12.5.x" are not numbers with a unit
+  const unit = m[3].trim();
+  if (/^[.,]/.test(m[3]) || /\d/.test(unit) || /^[-/xX]/.test(unit)) return null;   // "1e3", "12.5.x", tags, dates, "3x2"
   let digits = m[2], decimals = 0;
   const lastDot = digits.lastIndexOf("."), lastComma = digits.lastIndexOf(",");
   const dots = digits.split(".").length - 1, commas = digits.split(",").length - 1;
   let dec = -1;
-  if (lastDot >= 0 && lastComma >= 0) dec = Math.max(lastDot, lastComma);
+  if (lastDot >= 0 && lastComma >= 0) {
+    dec = Math.max(lastDot, lastComma);
+    if ((dec === lastDot ? dots : commas) !== 1) return null;                         // decimal separator used once
+  }
   else if (lastDot >= 0 && dots === 1) dec = lastDot;
   else if (lastComma >= 0 && commas === 1) dec = lastComma;
-  if (dec >= 0) { decimals = digits.length - dec - 1; digits = digits.slice(0, dec).replace(/[.,]/g, "") + "." + digits.slice(dec + 1); }
+  const whole = dec >= 0 ? digits.slice(0, dec) : digits;
+  if (/[.,]/.test(whole) && !whole.split(/[.,]/).slice(1).every((g) => g.length === 3)) return null;
+  if (dec >= 0) { decimals = digits.length - dec - 1; digits = whole.replace(/[.,]/g, "") + "." + digits.slice(dec + 1); }
   else digits = digits.replace(/[.,]/g, "");
   const n = Number((m[1] === "-" ? "-" : "") + digits);
   return Number.isFinite(n) ? { n, decimals } : null;

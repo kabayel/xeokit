@@ -531,12 +531,13 @@ let excelData = null;                // Excel data requests (lib/excel-data.mjs)
 /** How the selection looks: normally yellow; with "x-ray the others" on, the selected components are not painted
  *  yellow but come out of the transparency with their own colours while the rest stay transparent.  While an Excel
  *  colouring is shown (E1) it owns the x-ray: the components no row coloured are transparent, the coloured and the
- *  selected ones are not (so "x-ray the others" adds nothing to it). */
+ *  selected ones are not (so "x-ray the others" adds nothing to it), and the selection is always highlighted so it
+ *  stands out from the coloured components around it. */
 function showSelection() {
   scene.setObjectsSelected(scene.selectedObjectIds, false);
   scene.setObjectsXRayed(scene.xrayedObjectIds, false);
   const colouring = !!excelData && excelData.coloringXray(picked3d);
-  if (xrayOthers && colouring) { /* the colouring's x-ray already leaves the selection out */ }
+  if (colouring) scene.setObjectsSelected([...picked3d], true);
   else if (xrayOthers) {
     scene.setObjectsXRayed(scene.objectIds, true);
     scene.setObjectsXRayed([...picked3d], false);
