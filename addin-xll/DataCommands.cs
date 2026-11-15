@@ -321,7 +321,7 @@ namespace KTechAddons
         }
 
         // EntireRow.Hidden of `rows` sheet rows from `row`: true (all hidden), false (none) or null (mixed), the answer
-        // DataPlan.HiddenRows and DataPlan.FirstSelectedRows read.  Used by Modelden getir and the selection (Send).
+        // DataPlan.HiddenRows and DataPlan.FirstSelectedRows read.  Used by Modelden getir, the colouring and the selection (Send).
         static bool? RowsHidden(Excel.Worksheet sheet, int row, int rows)
         {
             object h = Block(sheet, row, 1, rows, 1).EntireRow.Hidden;

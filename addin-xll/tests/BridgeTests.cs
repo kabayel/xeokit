@@ -223,6 +223,7 @@ namespace KTechAddons.Tests
             Check("SelectedRows: nothing", DataPlan.SelectedRows(new RowSpan[0], new HashSet<int>(), 1, 5).Count == 0);
 
             RunShowSelection();
+            RunColorScope();
 
             // PlanWrite: used[0] is the header and sits on sheet row 10
             var used = new[] {
@@ -590,6 +591,93 @@ namespace KTechAddons.Tests
             Check("FirstSelectedRows: at most `want` rows", Same(few, 5, 6, 20));
             var allHidden = DataPlan.FirstSelectedRows(new[] { RS(21, 1) }, 1, 100, 501, 256, read21);
             Check("FirstSelectedRows: only hidden rows gives nothing", allHidden.Count == 0);
+        }
+
+        // Seçilenleri renklendir / Tümünü renklendir (DataPlan.cs): the selected columns are the criterion, only visible rows,
+        // the colour of each sent row from its own Color cell.
+        static void RunColorScope()
+        {
+            var keys = new[] { "Pipeline Reference", "Unique Spool", "UID" };
+            // the used range starts in column C (3): C Pipeline Reference, D Color, E Unique Spool, F Note, G UID, H uid (a repeat)
+            var header = R("Pipeline Reference", "Color", "Unique Spool", " Note ", "UID", "uid");
+            var spool = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(5, 1) }, keys);
+            Check("SelectedKeyColumns: cells in Unique Spool give only that key", spool.Columns.SequenceEqual(new[] { 2 })
+                && spool.Keys.SequenceEqual(new[] { "Unique Spool" }) && spool.Headers.SequenceEqual(new[] { "Unique Spool" }));
+            var ctrl = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(7, 1), RS(3, 1) }, keys);
+            Check("SelectedKeyColumns: every Ctrl area counts, the columns between them do not", ctrl.Columns.SequenceEqual(new[] { 0, 4 })
+                && ctrl.Keys.SequenceEqual(new[] { "Pipeline Reference", "UID" }));
+            var span = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(4, 3) }, keys);
+            Check("SelectedKeyColumns: a block over Color..Note keeps the key among them", span.Columns.SequenceEqual(new[] { 2 })
+                && span.Headers.SequenceEqual(new[] { "Color", "Unique Spool", "Note" }));
+            var note = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(6, 1), RS(4, 1) }, keys);
+            Check("SelectedKeyColumns: no key header selected", note.Columns.Count == 0 && note.Keys.Count == 0
+                && note.Headers.SequenceEqual(new[] { "Color", "Note" }));
+            var row = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(1, 16384) }, keys);
+            Check("SelectedKeyColumns: a whole row keeps every key column, a repeated key once", row.Columns.SequenceEqual(new[] { 0, 2, 4 })
+                && row.Keys.SequenceEqual(new[] { "Pipeline Reference", "Unique Spool", "UID" }));
+            var dup = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(8, 1) }, keys);
+            Check("SelectedKeyColumns: the repeated key column itself when only it is selected", dup.Columns.SequenceEqual(new[] { 5 })
+                && dup.Keys.SequenceEqual(new[] { "UID" }));
+            var outside = DataPlan.SelectedKeyColumns(header, 3, new[] { RS(20, 2), RS(1, 2) }, keys);
+            Check("SelectedKeyColumns: columns outside the used range", outside.Columns.Count == 0 && outside.Headers.Count == 0);
+
+            Check("NotKeyColumnStatus: the selected header", DataPlan.NotKeyColumnStatus(new[] { "Note" })
+                == "Seçili sütun bir anahtar sütun değil: Note");
+            Check("NotKeyColumnStatus: short, at most three headers", DataPlan.NotKeyColumnStatus(new[] { "A", "B", "C", "D", "E" })
+                == "Seçili sütun bir anahtar sütun değil: A, B, C, …");
+            Check("NotKeyColumnStatus: no header", DataPlan.NotKeyColumnStatus(new string[0])
+                == "Seçili sütun bir anahtar sütun değil: (başlık yok)");
+
+            // KeyedRows limited to the selected key columns: values[0] is the header on sheet row 1
+            var values = new[] {
+                header,
+                R("L1", "", "S-1", "x", "u1", ""),
+                R("L2", "", "", "y", "u2", ""),
+                R("L3", "", 7.0, "", "", "u3") };
+            var bySpool = DataPlan.KeyedRows(values, 1, keys, spool.Columns);
+            Check("KeyedRows(columns): only the selected key, rows without it skipped", bySpool.Count == 2
+                && bySpool[0].Row == 2 && bySpool[0].Keys.Count == 1 && bySpool[0].Keys["Unique Spool"] == "S-1"
+                && bySpool[1].Row == 4 && bySpool[1].Keys["Unique Spool"] == "7");
+            var byDup = DataPlan.KeyedRows(values, 1, keys, dup.Columns);
+            Check("KeyedRows(columns): the repeated column read when it is the one selected", byDup.Count == 1 && byDup[0].Row == 4
+                && byDup[0].Keys["UID"] == "u3");
+            Check("KeyedRows(columns): null keeps every key column", DataPlan.KeyedRows(values, 1, keys, null).Count == 3
+                && DataPlan.KeyedRows(values, 1, keys, null)[0].Keys.Count == 3);
+            Check("KeyedRows(columns): no key column selected gives nothing", DataPlan.KeyedRows(values, 1, keys, new int[0]).Count == 0);
+
+            // ColorAreas: Seçilenleri -> the selection's rows; Tümünü -> every data row below the header
+            Check("ColorAreas: selected rows as they are", Same(DataPlan.ColorAreas(true, new[] { RS(5, 2), RS(9, 1) }, 1, 100), RS(5, 2), RS(9, 1)));
+            Check("ColorAreas: the whole sheet below the header", Same(DataPlan.ColorAreas(false, new[] { RS(5, 2) }, 3, 100), RS(4, 97)));
+            Check("ColorAreas: a sheet with only the header", DataPlan.ColorAreas(false, new[] { RS(5, 2) }, 3, 3).Count == 0);
+            // Tümünü on a filtered sheet: only the visible rows
+            var visible = DataPlan.SelectedRows(DataPlan.ColorAreas(false, new[] { RS(7, 1) }, 1, 8), new HashSet<int> { 3, 4, 7 }, 1, 8);
+            Check("ColorAreas + SelectedRows: Tümünü leaves out the rows a filter hides", Same(visible, 2, 5, 6, 8));
+
+            // FillRuns: runs of the rows to colour, each cut to its first and last keyed row
+            var runs = DataPlan.FillRuns(new[] { 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 30, 31 }, new[] { 3, 5, 9, 16 });
+            Check("FillRuns: cut to the keyed rows, a run without one dropped", Same(runs, RS(3, 7), RS(16, 1)));
+            Check("FillRuns: nothing keyed", DataPlan.FillRuns(new[] { 2, 3 }, new int[0]).Count == 0);
+
+            // FillsOfRuns: only the cells of the runs are read
+            var readRows = new HashSet<int>();
+            Func<int, int?> fillOf = r => r == 5 ? (int?)0x0000FF : null;   // only row 5 is filled
+            var fills = DataPlan.FillsOfRuns(new[] { RS(3, 7), RS(16, 1) }, 256, (first, count) =>
+            {
+                for (int r = first; r < first + count; r++) readRows.Add(r);
+                for (int r = first; r < first + count; r++) if (fillOf(r) != fillOf(first)) return new BlockFill { Mixed = true };
+                return new BlockFill { Color = fillOf(first) };
+            });
+            Check("FillsOfRuns: reads only the runs' cells", readRows.SetEquals(new[] { 3, 4, 5, 6, 7, 8, 9, 16 }));
+            Check("FillsOfRuns: a fill per row of the runs", fills.Count == 8 && fills[5] == 0x0000FF && fills[3] == null && fills[16] == null);
+
+            // ColorRows: the colour and the text of each row's own Color cell, the keys as sent
+            var colorRows = DataPlan.ColorRows(values, 1, 1, bySpool, new Dictionary<int, int?> { { 2, 0x00B050 }, { 4, null } });
+            Check("ColorRows: colour, Color text and keys of each row", colorRows.Count == 2 && colorRows[0].Row == 2
+                && colorRows[0].Color == "#50b000" && colorRows[1].Color == "#ffffff" && colorRows[0].Text == ""
+                && colorRows[0].Keys.Count == 1 && colorRows[0].Keys["Unique Spool"] == "S-1");
+
+            Check("ColorizeStatus: rows, colours and the criterion", DataPlan.ColorizeStatus(139, 3, new[] { "Unique Spool" })
+                == "139 satır, 3 renk gönderildi (ölçüt: Unique Spool)");
         }
 
         // KeyedRows, FillsByBlocks and CheckHeader (DataPlan.cs): what the add-in reads from a data sheet.

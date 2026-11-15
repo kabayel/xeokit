@@ -1,6 +1,6 @@
 // COM side of the add-in for one viewer pane: Excel selection -> "show" message, viewer "picked" rows -> Excel selection,
-// and the "Model verisi" requests (colour from the Color column, uncolour, clear, key columns; fetch and the unmatched-row
-// report are in DataCommands.cs).  Also reads the "Ayarlar" sheet (Sunucu, Sayfa).  The decisions live in Bridge and
+// and the "Model verisi" requests (colour from the Color column by the selected columns, uncolour, clear, key columns;
+// fetch and the unmatched-row report are in DataCommands.cs).  Also reads the "Ayarlar" sheet (Sunucu, Sayfa).  The decisions live in Bridge and
 // DataPlan; this class only moves values in and out.
 // Whole-sheet reads go through one SheetCache, which Excel's change events invalidate (AddIn wires them).
 // Excel raises its events on its main thread and SheetSelectionChange fires synchronously inside Select(), so a plain flag
@@ -145,10 +145,17 @@ namespace KTechAddons
 
         // ---- "Model verisi" requests (ribbon) ---------------------------------------------------------------------------
 
-        // Renklendir: every row of the data sheet with a key value goes to the page with the fill colour of its own Color
-        // cell as the user sees it (conditional formatting counts, no fill is white).  Never throws.
-        public void Colorize()
+        // Seçilenleri renklendir: the selected visible rows; Tümünü renklendir: every row of the data sheet (only the visible
+        // ones on a filtered sheet).  Either way the selected columns are the criterion: each row goes to the page with only
+        // the key cells of the selected key columns, and with the fill colour of its own Color cell as the user sees it
+        // (conditional formatting counts, no fill is white; the Color column need not be selected).  Never throws.
+        public void ColorizeSelected() => Colorize(true);
+
+        public void ColorizeAll() => Colorize(false);
+
+        void Colorize(bool selectedOnly)
         {
+            var what = selectedOnly ? "colorize selected" : "colorize all";
             try
             {
                 string problem;
@@ -156,15 +163,23 @@ namespace KTechAddons
                 if (sheet == null)
                 {
                     pane.ShowStatus(problem);
-                    Log.Write("colorize skipped: " + problem);
+                    Log.Write(what + " skipped: " + problem);
+                    return;
+                }
+                var selection = (object)app.Selection as Excel.Range;
+                if (selection == null || SheetKey(selection.Worksheet) != SheetKey(sheet))
+                {
+                    pane.ShowStatus(selectedOnly ? "Seçilenleri renklendir: \"" + sheet.Name + "\" sayfasında satırları seçin"
+                        : "Tümünü renklendir: \"" + sheet.Name + "\" sayfasında ölçüt sütununu seçin");
+                    Log.Write(what + " skipped: the selection is not on the data sheet");
                     return;
                 }
                 var used = sheet.UsedRange;
-                int usedRow = used.Row, usedColumn = used.Column, usedRows = used.Rows.Count;
+                int usedRow = used.Row, usedColumn = used.Column, usedRows = used.Rows.Count, lastRow = usedRow + usedRows - 1;
                 if (usedRows > ReverseMaxRows)
                 {
                     pane.ShowStatus("Sayfa çok büyük, renklendirilmedi (en çok " + ReverseMaxRows + " satır)");
-                    Log.Write("colorize skipped: sheet has " + usedRows + " rows");
+                    Log.Write(what + " skipped: sheet has " + usedRows + " rows");
                     return;
                 }
                 var cells = UsedValues(sheet, used);
@@ -179,53 +194,85 @@ namespace KTechAddons
                 if (colorColumn < 0)
                 {
                     pane.ShowStatus("Color sütunu yok");
-                    Log.Write("colorize skipped: no Color column");
-                    return;
-                }
-                var keyed = DataPlan.KeyedRows(cells, usedRow, keys);
-                if (keyed.Count == 0)
-                {
-                    pane.ShowStatus("Anahtar değeri olan satır yok");
-                    Log.Write("colorize skipped: no rows with key values");
+                    Log.Write(what + " skipped: no Color column");
                     return;
                 }
 
-                // Fill colours of the Color cells from the first to the last keyed row, a block at a time.
-                var watch = Stopwatch.StartNew();
-                int first = keyed[0].Row, count = keyed[keyed.Count - 1].Row - first + 1, column = usedColumn + colorColumn, reads = 0;
-                var fills = DataPlan.FillsByBlocks(count, ColorChunk, (offset, length) =>
+                // The selected columns are the criterion (every area; a whole column is fine here).
+                var rowAreas = new List<RowSpan>();
+                var colAreas = new List<RowSpan>();
+                foreach (object item in selection.Areas)
                 {
-                    reads++;
-                    return ReadFill(sheet, first + offset, column, length);
-                });
-                Log.Write("colorize: " + reads + " colour reads for " + count + " cells, " + watch.ElapsedMilliseconds + " ms");
-
-                var rows = new List<ColorRow>(keyed.Count);
-                foreach (var k in keyed)
-                {
-                    var line = cells[k.Row - usedRow];
-                    var text = colorColumn < line.Length ? Bridge.Text(line[colorColumn]).Trim() : "";
-                    rows.Add(new ColorRow { Row = k.Row, Color = DataPlan.HexFromOle(fills[k.Row - first]), Text = text, Keys = k.Keys });
+                    var area = item as Excel.Range;
+                    if (area == null) continue;
+                    rowAreas.Add(new RowSpan { First = area.Row, Count = area.Rows.Count });
+                    colAreas.Add(new RowSpan { First = area.Column, Count = area.Columns.Count });
                 }
-                var groups = DataPlan.GroupByColor(rows);
-                pane.Post(new Dictionary<string, object>
+                var choice = DataPlan.SelectedKeyColumns(header, usedColumn, colAreas, keys);
+                if (choice.Columns.Count == 0)
                 {
-                    { "type", "colorize" },
-                    { "groups", groups.Select(g => new Dictionary<string, object>
+                    pane.ShowStatus(DataPlan.NotKeyColumnStatus(choice.Headers));
+                    Log.Write(what + " skipped: no key column selected (" + string.Join(", ", choice.Headers) + ")");
+                    return;
+                }
+                var keyed = DataPlan.KeyedRows(cells, usedRow, keys, choice.Columns);
+                if (keyed.Count > 0)
+                {
+                    // The rows to colour, without the rows a filter hides; hidden rows are read only on a filtered sheet and
+                    // only between the first and the last keyed row.
+                    int from = keyed[0].Row - 1, to = keyed[keyed.Count - 1].Row;
+                    var areas = DataPlan.ColorAreas(selectedOnly, rowAreas, usedRow, lastRow);
+                    bool filtered = Filtered(sheet);
+                    var hidden = filtered ? HiddenRowsIn(sheet, areas, from, to) : new HashSet<int>();
+                    var chosen = DataPlan.SelectedRows(areas, hidden, from, to);
+                    var wanted = new HashSet<int>(chosen);
+                    keyed = keyed.Where(k => wanted.Contains(k.Row)).ToList();
+                    Log.Write(what + ": " + chosen.Count + " rows chosen" + (filtered ? ", " + hidden.Count + " hidden left out" : ""));
+
+                    if (keyed.Count > 0)
+                    {
+                        // Fill colours of the Color cells of the rows sent, a block at a time per run of consecutive rows.
+                        var watch = Stopwatch.StartNew();
+                        var runs = DataPlan.FillRuns(chosen, keyed.Select(k => k.Row));
+                        int column = usedColumn + colorColumn, reads = 0;
+                        var fills = DataPlan.FillsOfRuns(runs, ColorChunk, (row, length) =>
                         {
-                            { "color", g.Color },
-                            { "label", g.Label },
-                            { "rows", g.Rows.Select(r => new Dictionary<string, object> { { "row", r.Row }, { "keys", r.Keys } }).ToList() },
-                        }).ToList() },
-                });
-                pane.ShowStatus(rows.Count + " satır, " + groups.Count + " renk gönderildi");
-                Log.Write("colorize " + rows.Count + " rows, " + groups.Count + " colours");
+                            reads++;
+                            return ReadFill(sheet, row, column, length);
+                        });
+                        Log.Write(what + ": " + reads + " colour reads for " + fills.Count + " cells in " + runs.Count + " runs, "
+                            + watch.ElapsedMilliseconds + " ms");
+                        PostColorize(what, DataPlan.ColorRows(cells, usedRow, colorColumn, keyed, fills), choice.Keys);
+                        return;
+                    }
+                }
+                pane.ShowStatus(selectedOnly ? "Seçili satırlarda " + string.Join(", ", choice.Keys) + " değeri yok"
+                    : string.Join(", ", choice.Keys) + " değeri olan satır yok");
+                Log.Write(what + " skipped: no rows with a value in " + string.Join(", ", choice.Keys));
             }
             catch (Exception ex)
             {
-                Log.Write("colorize error " + ex.Message + " [" + ex.GetType().FullName + "]");
+                Log.Write(what + " error " + ex.Message + " [" + ex.GetType().FullName + "]");
                 pane.ShowStatus("Renklendirilemedi: " + ex.Message);
             }
+        }
+
+        // The "colorize" message: the rows grouped by colour, each with only the criterion keys.
+        void PostColorize(string what, List<ColorRow> rows, IList<string> criterion)
+        {
+            var groups = DataPlan.GroupByColor(rows);
+            pane.Post(new Dictionary<string, object>
+            {
+                { "type", "colorize" },
+                { "groups", groups.Select(g => new Dictionary<string, object>
+                    {
+                        { "color", g.Color },
+                        { "label", g.Label },
+                        { "rows", g.Rows.Select(r => new Dictionary<string, object> { { "row", r.Row }, { "keys", r.Keys } }).ToList() },
+                    }).ToList() },
+            });
+            pane.ShowStatus(DataPlan.ColorizeStatus(rows.Count, groups.Count, criterion));
+            Log.Write(what + " " + rows.Count + " rows, " + groups.Count + " colours, keys " + string.Join(", ", criterion));
         }
 
         // Renkleri kaldır: the model's own colours come back (the page does it).
