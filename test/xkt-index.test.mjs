@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { buildIndexAsync, readXktMetaAsync, readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex, failedCount } from "../db/xkt-index.mjs";
+import { buildIndexAsync, readXktMetaAsync, readXktMeta, canon, buildIndex, indexUpToDate, find, findResponse, loadIndex, saveIndex, failedCount, queryIndexValues } from "../db/xkt-index.mjs";
 
 let dir;
 before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-")); });
@@ -206,4 +206,49 @@ test("a corrupt element count or size that runs past the end of the file throws 
   const files = [{ id: "c1", full: counts, mtime: 1 }, { id: "c2", full: size, mtime: 1 }];
   assert.equal(failedCount(buildIndex({ files, keyAttributes: ["UID"] })), 2);
   assert.equal(failedCount(await buildIndexAsync({ files, keyAttributes: ["UID"] })), 2);
+});
+
+// ---- queryIndexValues: the paged value list of the Dizin tab ----
+const qIndex = {
+  builtAt: "t",
+  keyAttributes: ["UID", "CWA"],
+  files: {},
+  keys: {
+    UID: { G0A7111: ["a", "b"], G0A7122: ["a"], ZZ9: ["gone"], B1: ["b"] },
+    CWA: { X1: ["a"] },
+  },
+  labels: { UID: "Unique ID", CWA: "CWA" },
+};
+const qInfo = (id) => (id === "gone" ? null : { name: "m" + id, path: "dir/" + id + ".xkt" });
+
+test("queryIndexValues: substring over the canon values, sorted, files resolved", () => {
+  const r = queryIndexValues(qIndex, { attr: "UID", q: "g0a711" }, qInfo);
+  assert.equal(r.attr, "Unique ID");
+  assert.equal(r.total, 1);
+  assert.deepEqual(r.rows, [{ value: "G0A7111", count: 2, files: [{ id: "a", name: "ma", path: "dir/a.xkt" }, { id: "b", name: "mb", path: "dir/b.xkt" }] }]);
+});
+
+test("queryIndexValues: canon q (punctuation, case) finds the value; empty q lists all; unknown files dropped", () => {
+  assert.equal(queryIndexValues(qIndex, { attr: "UID", q: "g0-a71" }, qInfo).rows[0].value, "G0A7111");
+  const all = queryIndexValues(qIndex, { attr: "UID" }, qInfo);
+  assert.deepEqual(all.rows.map((x) => x.value), ["B1", "G0A7111", "G0A7122"]);
+  assert.equal(all.total, 3, "a value only in unknown files is dropped");
+});
+
+test("queryIndexValues: exact, attr by label or canon key, offset/limit paging with total", () => {
+  assert.deepEqual(queryIndexValues(qIndex, { attr: "unique id", q: "g0a7111", exact: true }, qInfo).rows.map((x) => x.value), ["G0A7111"]);
+  assert.equal(queryIndexValues(qIndex, { attr: "UID", q: "g0a711", exact: true }, qInfo).total, 0);
+  const p = queryIndexValues(qIndex, { attr: "UID", offset: 1, limit: 1 }, qInfo);
+  assert.equal(p.total, 3);
+  assert.equal(p.offset, 1);
+  assert.deepEqual(p.rows.map((x) => x.value), ["G0A7111"]);
+});
+
+test("queryIndexValues: unknown attr throws status 400; limit is clamped 1..500", () => {
+  assert.throws(() => queryIndexValues(qIndex, { attr: "nope" }, qInfo), (e) => e.status === 400);
+  assert.throws(() => queryIndexValues(qIndex, {}, qInfo), (e) => e.status === 400);
+  const big = { ...qIndex, keys: { UID: Object.fromEntries(Array.from({ length: 700 }, (_, i) => ["V" + String(i).padStart(4, "0"), ["a"]])) } };
+  assert.equal(queryIndexValues(big, { attr: "UID", limit: 9999 }, qInfo).rows.length, 500);
+  assert.equal(queryIndexValues(big, { attr: "UID", limit: 0 }, qInfo).rows.length, 1);
+  assert.equal(queryIndexValues(big, { attr: "UID", limit: -5 }, qInfo).rows.length, 1);
 });

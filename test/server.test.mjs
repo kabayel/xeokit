@@ -101,6 +101,20 @@ describe("no database", () => {
       assert.equal((await post({ "Content-Type": "text/plain" })).status, 415);
     });
 
+    test("GET /api/index/values: 200 shape for a key attribute, 400 for an unknown one", async () => {
+      for (let i = 0; i < 100; i++) {          // the fake models fail to parse: the index settles with no keys
+        if (!(await (await get("/api/index/status")).json()).building) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const r = await get("/api/index/values?attr=ISOKEY-Unique&q=g0-a71&limit=5");
+      assert.equal(r.status, 200);
+      const body = await r.json();
+      assert.deepEqual({ ...body, builtAt: null }, { attr: "ISOKEY-Unique", total: 0, offset: 0, rows: [], building: false, builtAt: null });
+      assert.equal((await get("/api/index/values?attr=no-such-attr")).status, 400);
+      assert.equal((await get("/api/index/values")).status, 400);
+      assert.equal((await get("/api/index/values?attr=ISOKEY-Unique", {})).status, 401);
+    });
+
     test("POST /api/find says whether the attribute index is being built", async () => {
       let status;
       for (let i = 0; i < 100; i++) {
@@ -207,6 +221,10 @@ describe("database", { skip: noDb }, () => {
       const r = await fetch(t.s.url, { redirect: "manual" });
       assert.equal(r.status, 302);
       assert.equal(r.headers.get("location"), "/login?next=%2F");
+    });
+
+    test("GET /api/index/values needs a session", async () => {
+      assert.equal((await fetch(t.s.url + "api/index/values?attr=UID")).status, 401);
     });
 
     test("wrong password 401; right password 200 with a cookie; /api/me; logout ends the session", async () => {

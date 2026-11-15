@@ -234,3 +234,36 @@ export function findResponse(index, rows, fileInfo) {
   }
   return { files: known, unmatched, ignored, builtAt: index.builtAt };
 }
+
+/**
+ * One page of the values stored under a key attribute (the "Dizin" tab). `attr` is a label or canon key of the index;
+ * `q` (canon-folded) filters by substring, or equality with `exact`. Values are in canon form, sorted; `files` carries
+ * `{ id, name, path }` from `fileInfo(id)`, files it does not know (gone from disk) are dropped from the rows.
+ */
+export function queryIndexValues(index, { attr, q = "", exact = false, offset = 0, limit = 100 } = {}, fileInfo) {
+  const want = canon(attr);
+  let key = want && Object.hasOwn(index.keys, want) ? want : null;
+  if (!key) key = Object.keys(index.labels || {}).find((k) => canon(index.labels[k]) === want) ?? null;
+  if (!key && want) {
+    const spelled = (index.keyAttributes || []).find((k) => canon(k) === want);
+    if (spelled) key = canon(spelled);
+  }
+  if (!key) throw Object.assign(new Error("bilinmeyen öznitelik"), { status: 400 });
+  const label = index.labels?.[key] ?? (index.keyAttributes || []).find((k) => canon(k) === key) ?? key;
+  const needle = canon(q);
+  const rows = [];
+  for (const [value, ids] of Object.entries(index.keys[key] || {})) {
+    if (needle && (exact ? value !== needle : !value.includes(needle))) continue;
+    const files = [];
+    for (const id of ids) {
+      const info = fileInfo(id);
+      if (info) files.push({ id, name: info.name, path: info.path });
+    }
+    if (files.length) rows.push({ value, count: files.length, files });
+  }
+  rows.sort((a, b) => a.value.localeCompare(b.value));
+  const off = Math.max(0, Math.trunc(Number(offset)) || 0);
+  const n = Math.trunc(Number(limit));
+  const lim = Number.isFinite(n) ? Math.min(500, Math.max(1, n)) : 100;
+  return { attr: label, total: rows.length, offset: off, rows: rows.slice(off, off + lim) };
+}
