@@ -77,8 +77,10 @@ export function sortRows(rows, column, dir, parseNumberFn) {
   return out;
 }
 
-/** Rows to render for a fixed-row-height virtual list: [start, end) including `overscan` rows each side. */
+/** Rows to render for a fixed-row-height virtual list: [start, end) including `overscan` rows each side.  A scrollTop
+ *  past the end (the rows shrank under a filter before the browser clamped the scroll) is taken as the last page. */
 export function visibleWindow(scrollTop, viewportHeight, rowHeight, total, overscan = 10) {
+  scrollTop = Math.max(0, Math.min(scrollTop, total * rowHeight - viewportHeight));
   const end = Math.min(total, Math.ceil((scrollTop + viewportHeight) / rowHeight) + overscan);
   const start = Math.min(Math.max(0, Math.floor(scrollTop / rowHeight) - overscan), Math.max(0, end));
   return { start, end: Math.max(start, end) };

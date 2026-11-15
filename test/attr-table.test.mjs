@@ -73,5 +73,6 @@ test("visibleWindow: top, middle, bottom, small and empty tables", () => {
   assert.deepEqual(visibleWindow(19800, 200, 20, 1000, 10), { start: 980, end: 1000 });
   assert.deepEqual(visibleWindow(0, 200, 20, 5), { start: 0, end: 5 });
   assert.deepEqual(visibleWindow(0, 200, 20, 0), { start: 0, end: 0 });
-  assert.deepEqual(visibleWindow(99999, 200, 20, 100), { start: 100, end: 100 });   // over-scrolled: empty window at the end
+  assert.deepEqual(visibleWindow(99999, 200, 20, 100), { start: 80, end: 100 });    // over-scrolled: the last page
+  assert.deepEqual(visibleWindow(5000, 200, 20, 5), { start: 0, end: 5 });          // shrunk below one page: from the top
 });
