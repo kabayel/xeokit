@@ -224,6 +224,7 @@ namespace KTechAddons.Tests
 
             RunShowSelection();
             RunColorScope();
+            RunLargeSheet();
 
             // PlanWrite: used[0] is the header and sits on sheet row 10
             var used = new[] {
@@ -689,6 +690,148 @@ namespace KTechAddons.Tests
             Check("ColorizeStatus: rows, colours and the criterion", DataPlan.ColorizeStatus(139, 3, new[] { "Unique Spool" })
                 == "139 satır, 3 renk gönderildi (ölçüt: Unique Spool)");
         }
+
+        // A 162 168-row sheet (1.2.3): Seçilenleri renklendir and Modelden getir read the header and the selected rows only,
+        // Tümünü renklendir the criterion and Color columns only; the 50 000 limit counts the rows sent, not the sheet.
+        static void RunLargeSheet()
+        {
+            // ReadBlocks: runs of consecutive rows, runs at most maxGap rows apart joined into one block
+            Check("ReadBlocks: maxGap 0 is RowRuns", Same(DataPlan.ReadBlocks(new[] { 5, 6, 7, 9, 10, 12 }, 0), RS(5, 3), RS(9, 2), RS(12, 1)));
+            Check("ReadBlocks: a gap of one row is read across", Same(DataPlan.ReadBlocks(new[] { 5, 6, 7, 9, 10, 300, 301 }, 1), RS(5, 6), RS(300, 2)));
+            Check("ReadBlocks: unsorted rows and repeats", Same(DataPlan.ReadBlocks(new[] { 10, 5, 6, 5, 8 }, 2), RS(5, 6)));
+            Check("ReadBlocks: nothing", DataPlan.ReadBlocks(new int[0], 256).Count == 0);
+            var every300 = DataPlan.ReadBlocks(Enumerable.Range(0, 10).Select(i => 2 + i * 300), 256);
+            Check("ReadBlocks: rows further apart than maxGap stay separate blocks", every300.Count == 10 && every300.All(b => b.Count == 1));
+            var allRows = DataPlan.ReadBlocks(Enumerable.Range(2, 162168), 256);
+            Check("ReadBlocks: every data row of a 162 168-row sheet is one block", Same(allRows, RS(2, 162168)));
+
+            // SparseValues: header on sheet row 3, the cells of a fake sheet: "r{row}c{column index}"
+            var header = R("Pipeline Reference", "Color", "Unique Spool", "UID", "Note", "WEIGHT");
+            var calls = new List<int[]>();
+            Func<int, int, int, int, object[][]> read = (row, rows, column, columns) =>
+            {
+                calls.Add(new[] { row, rows, column, columns });
+                return Enumerable.Range(row, rows).Select(r => Enumerable.Range(column, columns).Select(c => (object)("r" + r + "c" + c)).ToArray()).ToArray();
+            };
+            var sparse = DataPlan.SparseValues(header, 3, new[] { RS(5, 2), RS(9, 1) }, new[] { RS(0, 1), RS(2, 2) }, read);
+            Check("SparseValues: one read per block and column run", calls.Count == 4
+                && calls.Any(c => c.SequenceEqual(new[] { 5, 2, 0, 1 })) && calls.Any(c => c.SequenceEqual(new[] { 5, 2, 2, 2 }))
+                && calls.Any(c => c.SequenceEqual(new[] { 9, 1, 0, 1 })) && calls.Any(c => c.SequenceEqual(new[] { 9, 1, 2, 2 })));
+            Check("SparseValues: values[0] is the header, up to the last row read", sparse.Length == 7 && ReferenceEquals(sparse[0], header));
+            Check("SparseValues: rows not read are null", sparse[1] == null && sparse[4] == null && sparse[5] == null);
+            Check("SparseValues: a read row holds the cells read, up to the last column read", sparse[2].Length == 4
+                && (string)sparse[2][0] == "r5c0" && sparse[2][1] == null && (string)sparse[2][2] == "r5c2" && (string)sparse[2][3] == "r5c3"
+                && (string)sparse[3][3] == "r6c3" && (string)sparse[6][0] == "r9c0");
+            calls.Clear();
+            var clipped = DataPlan.SparseValues(header, 3, new[] { RS(1, 4) }, new[] { RS(5, 4) }, read);
+            Check("SparseValues: the header and the rows above it are never read, columns cut to the header",
+                ReferenceEquals(clipped[0], header) && clipped.Length == 2 && calls.Count == 1 && calls[0].SequenceEqual(new[] { 4, 1, 5, 1 })
+                && (string)clipped[1][5] == "r4c5");
+            calls.Clear();
+            var none = DataPlan.SparseValues(header, 3, new RowSpan[0], new[] { RS(0, 1) }, read);
+            Check("SparseValues: no rows, no reads", none.Length == 1 && calls.Count == 0);
+            Check("SparseValues: no columns, no reads", DataPlan.SparseValues(header, 3, new[] { RS(5, 2) }, new RowSpan[0], read).Length >= 1 && calls.Count == 0);
+            // empty cells (null, "") and gap rows allocate no row; a value in any column run does
+            Func<int, int, int, int, object[][]> mostlyEmpty = (row, rows, column, columns) =>
+                Enumerable.Range(row, rows).Select(r => Enumerable.Range(column, columns)
+                    .Select(c => r == 7 && c == 3 ? (object)"S-7" : r == 6 ? "" : null).ToArray()).ToArray();
+            var empties = DataPlan.SparseValues(header, 3, new[] { RS(4, 5) }, new[] { RS(0, 1), RS(3, 1) }, mostlyEmpty);
+            Check("SparseValues: empty rows stay null, a row with a value is allocated", empties.Length == 6
+                && empties[1] == null && empties[2] == null && empties[3] == null && empties[5] == null
+                && empties[4] != null && empties[4].Length == 4 && empties[4][0] == null && (string)empties[4][3] == "S-7");
+            var emptyKeyed = DataPlan.KeyedRows(empties, 3, new[] { "UID" }, null, new[] { 0, 3 });
+            Check("SparseValues + KeyedRows: null rows read as empty", emptyKeyed.Count == 1 && emptyKeyed[0].Row == 7
+                && emptyKeyed[0].Keys["UID"] == "S-7");
+
+            // The same rows and keys as from the whole used range, and the Color cell text of ColorRows
+            var keys = new[] { "Pipeline Reference", "Unique Spool", "UID" };
+            var full = new List<object[]> { header };
+            for (int r = 4; r <= 40; r++)
+                full.Add(r == 20 ? header.ToArray()                                             // a repeat of the header row
+                    : R(r % 3 == 0 ? "L" + r : "", r % 5 == 0 ? "" : "Montajlı", r % 4 == 0 ? (object)(double)r : "S-" + r, r % 7 == 0 ? "u" + r : null, "n", 1.0));
+            var fullValues = full.ToArray();
+            Func<int, int, int, int, object[][]> fromFull = (row, rows, column, columns) =>
+                Enumerable.Range(row, rows).Select(r => fullValues[r - 3].Skip(column).Take(columns).ToArray()).ToArray();
+            var keyCols = new[] { 0, 2, 3 };
+            var allData = DataPlan.SparseValues(header, 3, DataPlan.ReadBlocks(Enumerable.Range(4, 37), 256), DataPlan.RowRuns(keyCols), fromFull);
+            var expected = DataPlan.KeyedRows(fullValues, 3, keys);
+            var actual = DataPlan.KeyedRows(allData, 3, keys, null, keyCols);
+            Check("KeyedRows(readColumns): the same rows and keys as from the whole used range, header repeat skipped",
+                expected.Count == actual.Count && expected.Count > 0 && expected.All(k => k.Row != 20)
+                && expected.Zip(actual, (e, a) => e.Row == a.Row && e.Keys.Count == a.Keys.Count && e.Keys.All(kv => a.Keys[kv.Key] == kv.Value)).All(x => x));
+            var spool = DataPlan.SelectedKeyColumns(header, 1, new[] { RS(3, 1) }, keys);
+            var colorRead = DataPlan.SparseValues(header, 3, new[] { RS(4, 37) }, DataPlan.RowRuns(new[] { 2, 1 }), fromFull);
+            var keyedSpool = DataPlan.KeyedRows(colorRead, 3, keys, spool.Columns, new[] { 2, 1 });
+            var fullSpool = DataPlan.KeyedRows(fullValues, 3, keys, spool.Columns);
+            var colorText = DataPlan.ColorRows(colorRead, 3, 1, keyedSpool, null);
+            var colorFull = DataPlan.ColorRows(fullValues, 3, 1, fullSpool, null);
+            Check("ColorRows: the Color text from the columns read equals the whole-sheet text", colorText.Count == colorFull.Count
+                && colorText.Count > 0 && colorText.Zip(colorFull, (a, e) => a.Row == e.Row && a.Text == e.Text).All(x => x));
+            var repeatInRead = new[] { header, R("Pipeline Reference", null, "Unique Spool"), R("x", null, "Unique Spool") };
+            var repeatKeyed = DataPlan.KeyedRows(repeatInRead, 1, keys, null, new[] { 0, 2 });
+            Check("KeyedRows(readColumns): a row equal to the header in the columns read is a header repeat",
+                repeatKeyed.Count == 1 && repeatKeyed[0].Row == 3);
+
+            // The reported case: 8 Unique Spool cells selected on a sheet with 162 168 used rows
+            int cellsRead = 0;
+            Func<int, int, int, int, object[][]> big = (row, rows, column, columns) =>
+            {
+                cellsRead += rows * columns;
+                return Enumerable.Range(row, rows).Select(r => Enumerable.Range(column, columns)
+                    .Select(c => c == 2 ? (object)("S-" + r) : c == 1 ? "Montajlı" : null).ToArray()).ToArray();
+            };
+            int lastRow = 162168;
+            var selected = DataPlan.SelectedRows(new[] { RS(1000, 8) }, null, 1, lastRow);
+            var bigRead = DataPlan.SparseValues(header, 1, DataPlan.ReadBlocks(selected, 256), DataPlan.RowRuns(new[] { 2, 1 }), big);
+            var bigKeyed = DataPlan.KeyedRows(bigRead, 1, keys, spool.Columns, new[] { 2, 1 });
+            Check("Large sheet: 8 selected rows read 8 x 2 cells and send 8 rows", cellsRead == 16 && bigKeyed.Count == 8
+                && bigKeyed[0].Row == 1000 && bigKeyed[7].Row == 1007);
+            Check("Large sheet: 8 rows are within the limit", DataPlan.SentRowsLimit(bigKeyed.Count, 50000, true) == null);
+
+            // Tümünü on the same sheet: the criterion and Color columns of every data row, quickly
+            cellsRead = 0;
+            var watch = Stopwatch.StartNew();
+            var everyRow = DataPlan.SelectedRows(DataPlan.ColorAreas(false, new[] { RS(1, 1) }, 1, lastRow), null, 1, lastRow);
+            var columnsRead = DataPlan.SparseValues(header, 1, DataPlan.ReadBlocks(everyRow, 256), DataPlan.RowRuns(new[] { 2, 1 }), big);
+            var everyKeyed = DataPlan.KeyedRows(columnsRead, 1, keys, spool.Columns, new[] { 2, 1 });
+            Check("Large sheet: Tümünü reads only the columns asked for", cellsRead == 2 * 162167 && everyKeyed.Count == 162167
+                && columnsRead.Length == 162168 && columnsRead[1].Length == 3 && columnsRead[1][0] == null);
+            Check("Large sheet: Tümünü above the limit names the rows and the filter",
+                DataPlan.SentRowsLimit(everyKeyed.Count, 50000, false) == "Gönderilecek satır çok fazla (162167); en çok 50000 — filtreyle daraltın.");
+            Check("Large sheet: Tümünü planning of 162 167 rows under 3 s (took " + watch.ElapsedMilliseconds + " ms)", watch.ElapsedMilliseconds < 3000);
+
+            // SentRowsLimit: the rows that will be sent, at most max
+            Check("SentRowsLimit: at the limit is fine", DataPlan.SentRowsLimit(50000, 50000, true) == null && DataPlan.SentRowsLimit(0, 50000, false) == null);
+            Check("SentRowsLimit: a selection above the limit", DataPlan.SentRowsLimit(50001, 50000, true)
+                == "Gönderilecek satır çok fazla (50001); en çok 50000 — seçimi daraltın.");
+
+            // WriteColumns: the existing columns PlanWrite writes into (first column of a header, never a key, no new ones)
+            var used = new[] {
+                R("Pipeline Reference", "WEIGHT", "Not", "WEIGHT"),
+                R("L1", 5.0, "x", null),
+                R("L2", null, null, null),
+                R("L3", 7.0, "", null) };
+            var names = new[] { "Not", "Weight", "Pipeline-Reference", "Ağırlık", "weight" };
+            Check("WriteColumns: existing, non-key columns, ascending", DataPlan.WriteColumns(used[0], new[] { "Pipeline Reference" }, names)
+                .SequenceEqual(new[] { 1, 2 }));
+            Check("WriteColumns: nothing existing", DataPlan.WriteColumns(used[0], new string[0], new[] { "Yeni" }).Count == 0);
+            // PlanWrite on the header and the answered rows' cells of those columns equals PlanWrite on the whole used range
+            var answered = new[] { F(11, "x", 5.0 + 1e-12, "L", 2.5, 1.0), F(12, "k", 3.0, null, null, null), F(13, "q", 9.0, "z", 1.0, 2.0) };
+            Func<int, int, int, int, object[][]> fromUsed = (row, rows, column, columns) =>
+                Enumerable.Range(row, rows).Select(r => used[r - 10].Skip(column).Take(columns).ToArray()).ToArray();
+            var targets = DataPlan.WriteColumns(used[0], new[] { "Pipeline Reference" }, names);
+            var rowsRead = DataPlan.SparseValues(used[0], 10, DataPlan.ReadBlocks(answered.Select(a => a.Row), 256), DataPlan.RowRuns(targets), fromUsed);
+            var fromSparse = DataPlan.PlanWrite(rowsRead, 10, new[] { "Pipeline Reference" }, names, answered);
+            var fromWhole = DataPlan.PlanWrite(used, 10, new[] { "Pipeline Reference" }, names, answered);
+            Check("PlanWrite: the rows read give the whole-sheet plan", SamePlan(fromSparse, fromWhole) && fromWhole.Cells > 0
+                && fromWhole.Columns.Any(c => c.IsNew && c.Column == 4) && fromWhole.Overwrites > 0);
+        }
+
+        static bool SamePlan(WritePlan a, WritePlan b) =>
+            a.Cells == b.Cells && a.Overwrites == b.Overwrites && a.Columns.Count == b.Columns.Count
+            && a.Columns.Zip(b.Columns, (x, y) => x.Column == y.Column && x.Header == y.Header && x.IsNew == y.IsNew
+                && x.Cells.Count == y.Cells.Count
+                && x.Cells.Zip(y.Cells, (p, q) => p.Row == q.Row && p.Filled == q.Filled && Equals(p.Value, q.Value)).All(t => t)).All(t => t);
 
         // KeyedRows, FillsByBlocks and CheckHeader (DataPlan.cs): what the add-in reads from a data sheet.
         static void RunSheetReading()

@@ -2,7 +2,8 @@
 // and the "Model verisi" requests (colour from the Color column by the selected columns, uncolour, clear, key columns;
 // fetch and the unmatched-row report are in DataCommands.cs).  Also reads the "Ayarlar" sheet (Sunucu, Sayfa).  The decisions live in Bridge and
 // DataPlan; this class only moves values in and out.
-// Whole-sheet reads go through one SheetCache, which Excel's change events invalidate (AddIn wires them).
+// Whole-sheet reads (reverse lookup, Eşleşmeyenleri bul) go through one SheetCache, which Excel's change events invalidate
+// (AddIn wires them); the colouring and Modelden getir read only the header and the rows and columns they send (ReadRows).
 // Excel raises its events on its main thread and SheetSelectionChange fires synchronously inside Select(), so a plain flag
 // keeps our own selection from being sent back to the viewer.
 using System;
@@ -20,7 +21,8 @@ namespace KTechAddons
     internal sealed partial class ExcelLink
     {
         const int RowLimit = 500;           // the server's /api/find limit
-        const int ReverseMaxRows = 50000;   // bigger sheets: no reverse lookup
+        const int ReverseMaxRows = 50000;   // bigger sheets: no reverse lookup, no report; at most this many rows sent (colour, fetch)
+        const int ReadGap = 256;            // selected rows at most this far apart are read as one block (DataPlan.ReadBlocks)
         const string SettingsSheetCanon = "AYARLAR";
         const int ColorChunk = 256;         // Color cells read as one block before a mixed block is halved
         const int XlColorIndexNone = -4142;
@@ -143,6 +145,23 @@ namespace KTechAddons
             });
         }
 
+        // Sheet rows `rows` in the columns `columns` (0-based header indexes) only, laid out as UsedValues would give them
+        // (DataPlan.SparseValues): one Value2 read per block of nearby rows (ReadGap) and run of adjacent columns, never the
+        // whole used range.  Not cached: the selection-based requests read live cells.
+        static object[][] ReadRows(Excel.Worksheet sheet, int usedRow, int usedColumn, object[] header, IEnumerable<int> rows,
+            IEnumerable<int> columns, out int reads)
+        {
+            int n = 0;
+            var values = DataPlan.SparseValues(header, usedRow, DataPlan.ReadBlocks(rows, ReadGap), DataPlan.RowRuns(columns),
+                (row, count, column, width) =>
+                {
+                    n++;
+                    return Values(Block(sheet, row, usedColumn + column, count, width));
+                });
+            reads = n;
+            return values;
+        }
+
         // ---- "Model verisi" requests (ribbon) ---------------------------------------------------------------------------
 
         // Seçilenleri renklendir: the selected visible rows; Tümünü renklendir: every row of the data sheet (only the visible
@@ -174,17 +193,11 @@ namespace KTechAddons
                     Log.Write(what + " skipped: the selection is not on the data sheet");
                     return;
                 }
+                // Never the whole used range: the header row, then only the criterion and Color cells of the rows to colour.
                 var used = sheet.UsedRange;
                 int usedRow = used.Row, usedColumn = used.Column, usedRows = used.Rows.Count, lastRow = usedRow + usedRows - 1;
-                if (usedRows > ReverseMaxRows)
-                {
-                    pane.ShowStatus("Sayfa çok büyük, renklendirilmedi (en çok " + ReverseMaxRows + " satır)");
-                    Log.Write(what + " skipped: sheet has " + usedRows + " rows");
-                    return;
-                }
-                var cells = UsedValues(sheet, used);
                 var keys = KeyAttributes.Current;
-                var header = cells.Length > 0 ? cells[0] : new object[0];
+                var header = Values(Block(sheet, usedRow, usedColumn, 1, used.Columns.Count))[0];
                 if (!Bridge.HasKeyColumn(header, keys))
                 {
                     NoKeyColumn(keys);
@@ -215,20 +228,39 @@ namespace KTechAddons
                     Log.Write(what + " skipped: no key column selected (" + string.Join(", ", choice.Headers) + ")");
                     return;
                 }
-                var keyed = DataPlan.KeyedRows(cells, usedRow, keys, choice.Columns);
+                // The rows that may be coloured (Seçilenleri: the selected rows; Tümünü: every data row), read in the criterion
+                // columns and the Color column only; a 162 000-row sheet stays fast, and its size is no limit by itself.
+                var areas = DataPlan.ColorAreas(selectedOnly, rowAreas, usedRow, lastRow);
+                var candidates = DataPlan.SelectedRows(areas, null, usedRow, lastRow);
+                var readColumns = choice.Columns.Concat(new[] { colorColumn }).Distinct().ToList();
+                var readWatch = Stopwatch.StartNew();
+                int valueReads;
+                var cells = ReadRows(sheet, usedRow, usedColumn, header, candidates, readColumns, out valueReads);
+                var inAreas = new HashSet<int>(candidates);
+                var keyed = DataPlan.KeyedRows(cells, usedRow, keys, choice.Columns, readColumns).Where(k => inAreas.Contains(k.Row)).ToList();
+                Log.Write(what + ": " + candidates.Count + " rows read in " + readColumns.Count + " columns, " + valueReads + " reads, "
+                    + readWatch.ElapsedMilliseconds + " ms (sheet " + usedRows + " rows)");
                 bool anyKeyed = keyed.Count > 0;
                 if (anyKeyed)
                 {
                     // The rows to colour, without the rows a filter hides; hidden rows are read only on a filtered sheet and
                     // only between the first and the last keyed row.
                     int from = keyed[0].Row - 1, to = keyed[keyed.Count - 1].Row;
-                    var areas = DataPlan.ColorAreas(selectedOnly, rowAreas, usedRow, lastRow);
                     bool filtered = Filtered(sheet);
                     var hidden = filtered ? HiddenRowsIn(sheet, areas, from, to) : new HashSet<int>();
                     var chosen = DataPlan.SelectedRows(areas, hidden, from, to);
                     var wanted = new HashSet<int>(chosen);
                     keyed = keyed.Where(k => wanted.Contains(k.Row)).ToList();
                     Log.Write(what + ": " + chosen.Count + " rows chosen" + (filtered ? ", " + hidden.Count + " hidden left out" : ""));
+
+                    // At most ReverseMaxRows rows go to the page: the rows that will be sent count, not the sheet.
+                    var tooMany = DataPlan.SentRowsLimit(keyed.Count, ReverseMaxRows, selectedOnly);
+                    if (tooMany != null)
+                    {
+                        pane.ShowStatus(tooMany);
+                        Log.Write(what + " skipped: " + keyed.Count + " rows to send, at most " + ReverseMaxRows);
+                        return;
+                    }
 
                     if (keyed.Count > 0)
                     {

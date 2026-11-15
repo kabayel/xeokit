@@ -26,6 +26,7 @@ namespace KTechAddons
             public string SheetName;
             public string CacheKey;
             public int Version;
+            public string UsedAddress;                         // the used range then (fetch): a moved range counts as a change
             public IList<string> Keys;                         // the key attribute list when it was sent
             public List<string> KeyOrder;                      // the key columns of the header, in sheet order (report)
             public Dictionary<int, Dictionary<string, string>> Rows;   // sheet row -> its key cells
@@ -64,17 +65,12 @@ namespace KTechAddons
                     Log.Write("fetch skipped: the selection is not on the data sheet");
                     return;
                 }
+                // Never the whole used range: the header row, then only the key cells of the selected visible rows.
                 var used = sheet.UsedRange;
-                int usedRow = used.Row, usedRows = used.Rows.Count, lastRow = usedRow + usedRows - 1;
-                if (usedRows > ReverseMaxRows)
-                {
-                    pane.ShowStatus("Sayfa çok büyük, modelden getirilmedi (en çok " + ReverseMaxRows + " satır)");
-                    Log.Write("fetch skipped: sheet has " + usedRows + " rows");
-                    return;
-                }
-                var cells = UsedValues(sheet, used);
+                int usedRow = used.Row, usedColumn = used.Column, usedRows = used.Rows.Count, lastRow = usedRow + usedRows - 1;
+                string address = used.Address;
                 var keys = KeyAttributes.Current;
-                var header = cells.Length > 0 ? cells[0] : new object[0];
+                var header = Values(Block(sheet, usedRow, usedColumn, 1, used.Columns.Count))[0];
                 if (!Bridge.HasKeyColumn(header, keys))
                 {
                     NoKeyColumn(keys);
@@ -88,16 +84,32 @@ namespace KTechAddons
                     if (area != null) areas.Add(new RowSpan { First = area.Row, Count = area.Rows.Count });
                 }
                 var hidden = Filtered(sheet) ? HiddenRowsIn(sheet, areas, usedRow, lastRow) : new HashSet<int>();
-                var selected = new HashSet<int>(DataPlan.SelectedRows(areas, hidden, usedRow, lastRow));
-                var keyed = DataPlan.KeyedRows(cells, usedRow, keys).Where(k => selected.Contains(k.Row)).ToList();
+                var selectedRows = DataPlan.SelectedRows(areas, hidden, usedRow, lastRow);
+                var selected = new HashSet<int>(selectedRows);
+                var keyColumns = Bridge.KeyColumns(header, keys).Select(c => c.Index).ToList();
+                var watch = Stopwatch.StartNew();
+                int reads;
+                var cells = ReadRows(sheet, usedRow, usedColumn, header, selectedRows, keyColumns, out reads);
+                var keyed = DataPlan.KeyedRows(cells, usedRow, keys, null, keyColumns).Where(k => selected.Contains(k.Row)).ToList();
+                Log.Write("fetch: " + selected.Count + " rows read in " + keyColumns.Count + " key columns, " + reads + " reads, "
+                    + watch.ElapsedMilliseconds + " ms (sheet " + usedRows + " rows)");
                 if (keyed.Count == 0)
                 {
                     pane.ShowStatus("Seçili satırlarda anahtar değeri yok");
                     Log.Write("fetch skipped: no selected rows with key values (" + selected.Count + " selected, " + hidden.Count + " hidden)");
                     return;
                 }
+                // At most ReverseMaxRows rows go to the page: the rows that will be sent count, not the sheet.
+                var tooMany = DataPlan.SentRowsLimit(keyed.Count, ReverseMaxRows, true);
+                if (tooMany != null)
+                {
+                    pane.ShowStatus(tooMany);
+                    Log.Write("fetch skipped: " + keyed.Count + " rows to send, at most " + ReverseMaxRows);
+                    return;
+                }
 
                 var request = NewRequest(sheet, header, keys, keyed);
+                request.UsedAddress = address;
                 fetchRequest = request;
                 pane.Post(new Dictionary<string, object>
                 {
@@ -138,17 +150,24 @@ namespace KTechAddons
                     return;
                 }
 
+                // SheetChange bumps the sheet's version whether or not its values are cached, and a moved used range is a
+                // change too; then nothing is written.
                 var sheet = ResolveSheet(request);
                 Excel.Range used = sheet == null ? null : sheet.UsedRange;
-                var cells = sheet == null ? null : UsedValues(sheet, used);   // a moved used range bumps the version here
-                if (sheet == null || cache.Version(request.CacheKey) != request.Version)
+                string address = used == null ? null : used.Address;
+                if (sheet == null || cache.Version(request.CacheKey) != request.Version || address != request.UsedAddress)
                 {
                     pane.ShowStatus("Sayfa değişti: Modelden getir'i yeniden çalıştırın.");
                     Log.Write("attributes #" + request.Id + " not written: the sheet changed (version " + request.Version + " -> "
-                        + cache.Version(request.CacheKey) + ")");
+                        + cache.Version(request.CacheKey) + ", used range " + request.UsedAddress + " -> " + address + ")");
                     return;
                 }
+                // The plan reads the header and, of the answered rows, only the cells of the existing columns it may write.
                 int usedRow = used.Row, usedColumn = used.Column;
+                var header = Values(Block(sheet, usedRow, usedColumn, 1, used.Columns.Count))[0];
+                int valueReads;
+                var cells = ReadRows(sheet, usedRow, usedColumn, header, rows.Select(r => r.Row),
+                    DataPlan.WriteColumns(header, request.Keys, answer.Names), out valueReads);
                 var plan = DataPlan.PlanWrite(cells, usedRow, request.Keys, answer.Names, rows);
                 int stateReads = 0;
                 if (plan.Cells > 0) plan = DataPlan.GuardFormulas(plan, CellStates(sheet, usedColumn, plan, out stateReads));
@@ -158,7 +177,8 @@ namespace KTechAddons
                     Log.Write("attributes #" + request.Id + ": nothing to write, " + plan.FormulaSkipped + " formula cells left out");
                     return;
                 }
-                Log.Write("attributes #" + request.Id + ": " + stateReads + " formula/error reads, " + plan.FormulaSkipped + " formula cells left out");
+                Log.Write("attributes #" + request.Id + ": " + valueReads + " value reads, " + stateReads + " formula/error reads, "
+                    + plan.FormulaSkipped + " formula cells left out");
                 var choice = MessageBox.Show(DataPlan.WritePrompt(plan.Cells, plan.Overwrites, plan.FormulaSkipped), "Modelden getir",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                 if (choice != DialogResult.Yes)
@@ -231,8 +251,8 @@ namespace KTechAddons
 
         // Formula and error cells among the planned cells of the existing columns, read once per run of consecutive rows:
         // HasFormula first (true / false / null when mixed), the formulas only for a mixed run; the live Value2 (errors
-        // arrive as Int32 codes, a value the stale cache missed is filled: DataPlan.LiveState) only for a run with a cell
-        // the cached values show as empty.  New columns lie right of the used range, where every cell is empty.  The
+        // arrive as Int32 codes, which the values read show as empty: DataPlan.LiveState) only for a run with a cell the
+        // values read show as empty.  New columns lie right of the used range, where every cell is empty.  The
         // answer is state(column, row) for DataPlan.GuardFormulas.
         static Func<int, int, CellState> CellStates(Excel.Worksheet sheet, int usedColumn, WritePlan plan, out int reads)
         {
