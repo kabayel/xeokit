@@ -21,3 +21,23 @@ export function badgeText(n) {
 export function shareUrl({ origin, pathname }, token) {
   return origin + pathname + "?share=" + encodeURIComponent(token);
 }
+
+/** Rows per page of the "Paylaşımlar" list ("Daha fazla" asks for the next one). */
+export const LIST_PAGE = 50;
+
+/** The list request: GET api/views of the tab `scope` ("mine" | "shared"), the search `q` (trimmed, left out when
+ *  empty), from `offset`, LIST_PAGE rows. */
+export function listUrl(scope, q, offset) {
+  const p = new URLSearchParams({ scope: scope === "mine" ? "mine" : "shared", offset: String(Math.max(0, Math.floor(Number(offset)) || 0)),
+                                  limit: String(LIST_PAGE) });
+  const text = String(q ?? "").trim();
+  if (text) p.set("q", text);
+  return "api/views?" + p;
+}
+
+/** The tab the list opens on: "shared" while something shared with me is unread, else the last one used (`stored`, from
+ *  localStorage), else "shared". */
+export function startTab(unread, stored) {
+  if (Number(unread) > 0) return "shared";
+  return stored === "mine" || stored === "shared" ? stored : "shared";
+}

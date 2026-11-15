@@ -6,12 +6,19 @@
 //                    recipients filled in, "Kaydet" sends PATCH api/views/<token> (the view and its thumbnail stay).
 //   openToken(token) opens a saved view (?share=<token>, "Aç"): 403 / 404 / 401 answered, the view applied by the page's
 //                    openShared; the owner's view without a thumbnail gets one (PUT api/views/<token>/thumb).
-//   openList(), refreshBadge()  the "Paylaşımlar" dialog and its unread badge (filled in by the list task).
+//   openList()       "Paylaşımlar": the list dialog (#sharesDlg): the tabs "Benimle paylaşılanlar" / "Yalnız benimkiler",
+//                    a server search, pages of LIST_PAGE rows ("Daha fazla"), thumbnails (lazy, larger on a click), Aç,
+//                    Bağlantıyı kopyala, and for mine Paylaşımı düzenle and Sil; "Tümünü okundu say".
+//   refreshBadge()   the unread count on the "Paylaşımlar" button (#sharesBadge): read at start, every POLL_MS while the
+//                    page is visible, and after a view is opened.
 // Every text from the server or a user goes into the DOM by textContent.  The page hands its internals in through `ctx`
 // (see installShares).
-import { NOTE_MIN, noteLength, shareUrl } from "./shares.mjs";
+import { NOTE_MIN, noteLength, shareUrl, badgeText, listUrl, startTab } from "./shares.mjs";
 
 const PICK_MS = 250;                                       // user search debounce (a server request)
+const SEARCH_MS = 300;                                     // list search debounce (a server request)
+const POLL_MS = 120000;                                    // the unread badge, while the page is visible
+const TAB_KEY = "pyiviewcad.xkt.shares.tab";               // localStorage: the list tab used last
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -205,6 +212,7 @@ export function installShares(ctx) {
                     recipients: p.access === undefined ? editing.recipients : p.access === "users" ? [...chosen.values()] : [] };
         nameIn.value = name;
         msg.textContent = tx("\"{name}\" güncellendi.", { name });
+        rowChanged(editing);                                        // the open list shows the new state
       }
     } catch (e) {
       if (seq === openSeq) msg.textContent = (mode === "save" ? tx("Paylaşılamadı: ") : tx("Kaydedilemedi: ")) + e.message;
@@ -291,9 +299,256 @@ export function installShares(ctx) {
     } catch (e) { console.warn("shared view thumbnail failed:", e); }
   }
 
-  // ---------------------------------------------------------------------------------------------- the list (next task)
-  function openList() { /* the "Paylaşımlar" dialog: added with the list */ }
-  function refreshBadge() { /* the unread badge: added with the list */ }
+  // ---------------------------------------------------------------------------------------------- the list ("Paylaşımlar")
+  const list = $("sharesDlg"), listBox = $("sharesList"), listQ = $("sharesQ"), listMsg = $("sharesMsg");
+  const more = $("sharesMore"), big = $("sharesBig");
+  let scope = "shared";          // the tab: "shared" (views shared with me) | "mine"
+  let rows = [];                 // the rows shown, in order (pages appended)
+  let total = 0;                 // the rows the server has for this tab and search
+  let rowEls = new Map();        // token -> its row element
+  let listSeq = 0, searchTimer = 0, loaded = false;
+
+  const enc = encodeURIComponent;
+  const who = (u) => (u ? u.displayName || u.username || "" : "");
+  const day = (iso) => {
+    const d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? d.toLocaleDateString(document.documentElement.lang || "tr") : "";
+  };
+  const failText = (r) => r.data.error || (r.status ? "HTTP " + r.status : tx("sunucuya ulaşılamadı"));
+  function button(text, onclick) {
+    const b = el("button", null, text);
+    b.type = "button";
+    b.onclick = onclick;
+    return b;
+  }
+  function storedTab() { try { return localStorage.getItem(TAB_KEY); } catch { return null; } }
+  function storeTab(v) { try { localStorage.setItem(TAB_KEY, v); } catch { /* storage off: the tab is not kept */ } }
+
+  function setTab(s) {
+    scope = s;
+    for (const [id, v] of [["sharesTabShared", "shared"], ["sharesTabMine", "mine"]]) {
+      $(id).classList.toggle("on", v === s);
+      $(id).setAttribute("aria-selected", String(v === s));
+    }
+    $("sharesReadAll").hidden = s !== "shared";
+  }
+
+  function openList() {
+    if (!ctx.me) return;
+    setTab(startTab(unread, storedTab()));
+    listMsg.replaceChildren();
+    big.hidden = true;
+    list.hidden = false;
+    load(true);
+    refreshBadge();
+    listQ.focus();
+  }
+  function closeList() {
+    listSeq++;                                                      // an answer still on its way is dropped
+    clearTimeout(searchTimer);
+    big.hidden = true;
+    list.hidden = true;
+  }
+
+  /** Page one of the tab and search (`fresh`), or the next page ("Daha fazla").  An older request's late answer is
+   *  dropped (listSeq). */
+  async function load(fresh) {
+    clearTimeout(searchTimer);
+    if (list.hidden) return;
+    const seq = ++listSeq;
+    if (fresh) {
+      rows = [];
+      rowEls = new Map();
+      total = 0;
+      loaded = false;
+      listBox.replaceChildren(el("div", "shl-empty", tx("Yükleniyor...")));
+      listBox.scrollTop = 0;
+    }
+    more.disabled = true;
+    const r = await request("GET", listUrl(scope, listQ.value, rows.length));
+    if (seq !== listSeq || list.hidden) return;
+    more.disabled = false;
+    if (!r.ok || !Array.isArray(r.data.rows)) {
+      if (fresh) listBox.replaceChildren(el("div", "shl-empty", tx("Liste alınamadı: ") + failText(r)));
+      else listMsg.textContent = tx("Liste alınamadı: ") + failText(r);
+      return;
+    }
+    if (fresh) listBox.replaceChildren();
+    loaded = true;
+    total = Number(r.data.total) || 0;
+    for (const row of r.data.rows) {
+      if (!row || rowEls.has(row.token)) continue;                  // shifted by a view saved meanwhile: shown once
+      rows.push(row);
+      const e = rowEl(row);
+      rowEls.set(row.token, e);
+      listBox.append(e);
+    }
+    renderFoot();
+  }
+  function renderFoot() {
+    if (loaded && !rows.length) {
+      const text = listQ.value.trim() ? tx("Aramaya uyan görünüm yok.")
+                 : scope === "mine" ? tx("Kayıtlı görünümünüz yok.") : tx("Sizinle paylaşılan görünüm yok.");
+      listBox.replaceChildren(el("div", "shl-empty", text));
+    }
+    $("sharesCount").textContent = loaded ? rows.length + " / " + Math.max(total, rows.length) : "";
+    more.hidden = !loaded || rows.length >= total;
+  }
+
+  /** One row: thumbnail, name ("YENİ" when unread), note, owner · date · files, for mine the sharing, the buttons. */
+  function rowEl(row) {
+    const mine = scope === "mine";
+    const div = el("div", "shl-row");
+    let pic = el("div", "shl-nopic", tx("görüntü yok"));
+    if (row.hasThumb) {
+      const img = el("img");
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.alt = "";
+      img.src = "api/views/" + enc(row.token) + "/thumb";
+      const b = button(null, () => showBig(img.src));
+      b.className = "shl-pic";
+      b.title = tx("Önizlemeyi büyüt");
+      b.append(img);
+      img.onerror = () => b.replaceWith(el("div", "shl-nopic", tx("görüntü yok")));
+      pic = b;
+    }
+    const body = el("div", "shl-body");
+    const head = el("div", "shl-head");
+    const name = el("span", "shl-name", row.name);
+    name.title = row.name;
+    head.append(name);
+    if (row.isNew) head.append(el("span", "shl-new", tx("YENİ")));
+    body.append(head);
+    if (row.note) {
+      const note = el("div", "shl-note", row.note);
+      note.title = row.note;
+      body.append(note);
+    }
+    const meta = [who(row.owner), day(mine ? row.updatedAt : row.sharedAt || row.createdAt),
+                  tx("{n} dosya", { n: Number(row.fileCount) || 0 })].filter(Boolean).join(" · ");
+    body.append(el("div", "shl-meta", meta));
+    if (mine) {
+      const names = (row.recipients || []).map(who).join(", ");
+      const how = el("div", "shl-meta", row.access === "users" ? tx("Kullanıcılar: {names}", { names }) : tx("Bağlantıya sahip herkes"));
+      how.title = how.textContent;
+      body.append(how);
+    }
+    const acts = el("div", "shl-acts");
+    acts.append(button(tx("Aç"), () => { closeList(); openToken(row.token); }),
+                button(tx("Bağlantıyı kopyala"), () => copyLink(row)));
+    if (mine) acts.append(button(tx("Paylaşımı düzenle"), () => openEdit(row)), button(tx("Sil"), () => remove(row)));
+    body.append(acts);
+    div.append(pic, body);
+    return div;
+  }
+  /** A row of mine changed in the save dialog (edit mode): shown again with its new name, note and sharing. */
+  function rowChanged(row) {
+    if (list.hidden || scope !== "mine") return;
+    const i = rows.findIndex((r) => r.token === row.token);
+    if (i < 0) return;
+    rows[i] = { ...rows[i], ...row };
+    const e = rowEl(rows[i]);
+    rowEls.get(row.token)?.replaceWith(e);
+    rowEls.set(row.token, e);
+  }
+
+  function showBig(src) {
+    big.querySelector("img").src = src;
+    big.hidden = false;
+  }
+  big.onclick = () => { big.hidden = true; };
+
+  async function copyLink(row) {
+    const url = shareUrl(location, row.token);
+    if (await ctx.copyText(url)) { listMsg.textContent = tx("Bağlantı kopyalandı."); return; }
+    const box = el("input");                                        // no clipboard: the link to copy by hand
+    box.type = "text";
+    box.readOnly = true;
+    box.value = url;
+    listMsg.replaceChildren(el("div", null, tx("Kopyalanamadı: bağlantıyı seçip Ctrl+C ile kopyalayın.")), box);
+    box.select();
+  }
+  async function remove(row) {
+    if (!confirm(tx("\"{name}\" silinsin mi? Gönderilmiş bağlantılar da çalışmaz.", { name: row.name }))) return;
+    const r = await request("DELETE", "api/views/" + enc(row.token));
+    if (!r.ok) { if (r.status !== 401) listMsg.textContent = tx("Silinemedi.") + " " + failText(r); return; }
+    if (rowEls.has(row.token)) {                                    // (gone already when the list was loaded again)
+      rows = rows.filter((x) => x.token !== row.token);
+      rowEls.get(row.token).remove();
+      rowEls.delete(row.token);
+      total = Math.max(0, total - 1);
+      renderFoot();
+    }
+    listMsg.textContent = tx("\"{name}\" silindi.", { name: row.name });
+  }
+  async function readAll() {
+    $("sharesReadAll").disabled = true;
+    const r = await request("POST", "api/views/read-all", {});
+    $("sharesReadAll").disabled = false;
+    if (!r.ok) { if (r.status !== 401) listMsg.textContent = tx("Okundu sayılamadı: ") + failText(r); return; }
+    badgeSeq++;                                                     // a count read before this is out of date
+    setUnread(0);
+    for (const x of rows) x.isNew = false;
+    for (const e of listBox.querySelectorAll(".shl-new")) e.remove();
+    listMsg.textContent = tx("Tümü okundu sayıldı.");
+  }
+
+  for (const [id, v] of [["sharesTabShared", "shared"], ["sharesTabMine", "mine"]]) {
+    $(id).onclick = () => {
+      if (scope === v) return;
+      setTab(v);
+      storeTab(v);
+      listMsg.replaceChildren();
+      load(true);
+    };
+  }
+  listQ.addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(true), SEARCH_MS); });
+  listQ.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load(true); } });
+  more.onclick = () => load(false);
+  $("sharesReadAll").onclick = readAll;
+  $("sharesClose").onclick = closeList;
+
+  // ---------------------------------------------------------------------------------------------- the unread badge
+  const badgeBtn = $("shares"), badge = $("sharesBadge");
+  const baseTip = badgeBtn.dataset.tip || badgeBtn.title || tx("Paylaşımlar");
+  let unread = 0, badgeSeq = 0, pollTimer = 0;
+  function setUnread(n) {
+    unread = Math.max(0, Number(n) || 0);
+    const text = badgeText(unread);
+    badge.textContent = text;
+    badge.hidden = !text;
+    const tip = baseTip + (unread ? " (" + tx("{n} yeni", { n: unread }) + ")" : "");
+    badgeBtn.dataset.tip = tip;
+    badgeBtn.setAttribute("aria-label", tip);
+    $("sharesTabCount").textContent = unread ? "(" + unread + ")" : "";
+  }
+  /** Reads the count (GET api/views/unread).  Quiet: a failure keeps the last count, an expired login stops the poll
+   *  (the page goes to the login page on the user's next action, not on a timer). */
+  async function refreshBadge() {
+    if (!ctx.me) return;
+    const seq = ++badgeSeq;
+    let resp;
+    try { resp = await fetch("api/views/unread"); } catch { return; }
+    if (resp.status === 401) { stopPoll(); return; }
+    const data = resp.ok ? await resp.json().catch(() => null) : null;
+    if (seq !== badgeSeq || !data || typeof data.count !== "number") return;
+    setUnread(data.count);
+  }
+  function stopPoll() { clearInterval(pollTimer); pollTimer = 0; }
+  function startPoll() {
+    stopPoll();
+    if (document.visibilityState === "visible") pollTimer = setInterval(refreshBadge, POLL_MS);
+  }
+  if (ctx.me) {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") { stopPoll(); return; }
+      refreshBadge();
+      startPoll();
+    });
+    refreshBadge();
+    startPoll();
+  }
 
   return { openSave, openEdit, openList, refreshBadge, openToken };
 }
