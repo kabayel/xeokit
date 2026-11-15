@@ -100,6 +100,23 @@ describe("no database", () => {
       assert.equal((await post({ Origin: "http://evil.example", "Content-Type": "application/json" })).status, 403);
       assert.equal((await post({ "Content-Type": "text/plain" })).status, 415);
     });
+
+    test("POST /api/find says whether the attribute index is being built", async () => {
+      let status;
+      for (let i = 0; i < 100; i++) {
+        status = await (await get("/api/index/status")).json();
+        if (!status.building) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.equal(status.building, false, "the build settles");
+      const r = await fetch(s.url + "api/find", {
+        method: "POST",
+        headers: { ...auth, Origin: new URL(s.url).origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ rows: [{ UID: "x" }] }),
+      });
+      assert.equal(r.status, 200);
+      assert.equal((await r.json()).building, false);
+    });
   });
 });
 

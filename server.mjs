@@ -826,7 +826,7 @@ async function findFiles(req, res) {
       return e && { file, name: file.replace(/\.xkt$/i, ""), bytes: e.bytes, path: e.rel };
     };
     if (!attrIndex) return sendJson(res, 503, { error: "öznitelik dizini hazırlanıyor, az sonra yeniden deneyin" });
-    sendJson(res, 200, findResponse(attrIndex, rows, info));
+    sendJson(res, 200, { ...findResponse(attrIndex, rows, info), building: !!indexBuild });
   } catch (e) {
     sendJson(res, e.status || 500, { error: String(e.message || e) });
   }
