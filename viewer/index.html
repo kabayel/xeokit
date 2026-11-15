@@ -147,6 +147,16 @@
   #updBox .upd-list { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
   #updBox .upd-report { margin: 6px 0; font-size: 12px; }
   #updBox .upd-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  #fetchDlg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  #fetchDlg[hidden], #fetchDlg .fd-line[hidden] { display: none; }
+  #fetchDlg .hd-box { width: min(520px, 94vw); }
+  #fetchFilter { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 3px 6px; }
+  #fetchDlg .hd-list { max-height: 50vh; }
+  #fetchDlg .fd-line { display: flex; align-items: center; gap: 6px; padding: 2px 0; border-top: 1px solid var(--line); }
+  #fetchDlg .fd-line:first-child { border-top: 0; }
+  #fetchDlg .fd-line label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+  #fetchDlg .fd-line label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fetchDlg .fd-line select { flex: none; }
   #groupDlg .dlg, #bgDlg .dlg, #shareDlg .dlg, #accDlg .dlg, #keysDlg .dlg { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 12px 14px; width: min(560px, 94vw);
                    max-height: 90vh; overflow: auto; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
   #groupDlg h2, #bgDlg h2, #shareDlg h2, #accDlg h2, #keysDlg h2 { margin: 0 0 6px; font-size: 15px; }
@@ -293,6 +303,16 @@
 </div>
 <div id="colorPop" hidden></div>
 <div id="updDlg" hidden><div class="hd-box" id="updBox"></div></div>
+<div id="fetchDlg" hidden>
+  <div class="hd-box">
+    <h2>Modelden getir</h2>
+    <div class="hint" id="fetchInfo"></div>
+    <div class="hint">Excel'e yazılacak öznitelikleri seçin. Toplam: sayılar toplanır. Liste: farklı değerler "; " ile yazılır.</div>
+    <input type="text" id="fetchFilter" placeholder="Süz..." autocomplete="off">
+    <div class="hd-list" id="fetchList"></div>
+    <div class="hd-bar"><span style="flex:1"></span><button id="fetchCancel">Vazgeç</button><button id="fetchWrite"><b>Excel'e yaz</b></button></div>
+  </div>
+</div>
 <div id="bgDlg" hidden>
   <div class="dlg">
     <h2>Ayarlar</h2>
@@ -1512,6 +1532,7 @@ addEventListener("keydown", (e) => {
   if (!bgDlg.hidden) { if (k === "escape") bgClose(); return; }
   if (!colorPop.hidden && k === "escape") { colorPop.hidden = true; return; }
   if (!updDlg.hidden) { if (k === "escape") updDlg.hidden = true; return; }
+  if (!$("fetchDlg").hidden) { if (k === "escape" && excelData) excelData.cancelFetch(); return; }
   if (!hoverDlg.hidden) { if (k === "escape") hoverDlg.hidden = true; return; }
   if (!xlsDlg.hidden) { if (k === "escape") xlsDlg.hidden = true; return; }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -2769,6 +2790,7 @@ if (addinMode) {
     showIdle: () => showLoad || Promise.resolve(),
     refreshAfterLoad: () => { summary(); buildTree(); },
     findStub: () => (q.get("stub") === "1" && window.__findStub) || null,
+    keyAttributes: addinKeyAttributes,
   });
   addinPost({ type: "ready", keyAttributes: addinKeyAttributes(), features: excelData.features });
   if (q.get("v")) checkAddinUpdate(q.get("v"));

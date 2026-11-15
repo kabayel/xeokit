@@ -3,14 +3,17 @@
 // matches the files of sheet rows.  The page hands its internals in through `ctx` (see installExcelData).
 //
 // Requests: one data request (colorize, fetch, check) at a time.  A new data request replaces the one still running or
-// waiting (its question closes and the host gets `cancelled { of }`); a running load is never cut, the replaced request
-// only stops applying its result and the new one waits for the load to end.  `show` never cancels a data request: it
+// waiting (its question or attribute dialog closes and the host gets `cancelled { of }`); a running load is never cut,
+// the replaced request only stops applying its result and the new one waits for the load to end.  `show` never cancels a data request: it
 // waits on busy() before each of its loads, and a data request waits for the show load in flight (ctx.showIdle).
-import { matchRowsExact, colorOfObjects, batches, mergeFindAnswers } from "../addin/addin-logic.mjs";
+import { matchRowsExact, colorOfObjects, batches, mergeFindAnswers, aggregateRows, defaultMode, unmatchedRows }
+  from "../addin/addin-logic.mjs";
 
 export const FEATURES = ["colorize", "fetch", "check", "clear", "update"];
 const FIND_BATCH = 500;                                   // api/find takes at most this many rows (MAX_FIND_ROWS)
-const INDEX_BUILDING = "Öznitelik dizini hazırlanıyor, az sonra yeniden deneyin.";
+const INDEX_BUILDING = "Öznitelik dizini hazırlanıyor, az sonra yeniden deneyin.";               // api/find 503: no index yet
+const INDEX_PARTIAL = "Öznitelik dizini kuruluyor, birkaç dakika sonra yeniden deneyin.";        // building: a partial index
+const COLS_KEY = "pyiviewcad.xkt.fetchCols";              // localStorage: { [canon name]: { on, mode } } of the E2 dialog
 
 const normHex = (c) => {
   const s = String(c ?? "").trim().toLowerCase();
@@ -20,8 +23,9 @@ const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 
 
 /** ctx = { post, status, tx, toLogin, canon, items, models, loadMany(list), fileItem(id), askLoad(n, bytes), confirmBytes,
  *  attributesOf(id), scene, reapplyColors(), setSelection(ids), showSelection(), refreshAfterLoad(), closeQuestion(),
- *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness), xrayOthersOff() }.
- *  Returns { onMessage, features, busy, coloringXray(selectedSet), reapplyColoring() } (the last two: see below). */
+ *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness), xrayOthersOff(),
+ *  keyAttributes() -> [name] }.
+ *  Returns { onMessage, features, busy, coloringXray(selectedSet), reapplyColoring(), cancelFetch() } (see below). */
 export function installExcelData(ctx) {
   const { post, status, tx, scene } = ctx;
 
@@ -73,9 +77,9 @@ export function installExcelData(ctx) {
     return { status: r.status, body: r.ok ? await r.json() : null };
   }
 
-  // rows: [{ row, keys }] -> { rowIds: Map(row -> ids), unmatchedRows: [row], building } or null (stale, failed, declined;
-  // the status line says why, a declined load also posts `cancelled { of }`).
-  async function loadAndMatch(rows, isStale, of) {
+  // rows: [{ row, keys }] -> the merged api/find answer (sheet row numbers), or null (stale or failed: the status line
+  // says why).  No model is loaded.
+  async function findRows(rows, isStale) {
     const batchRows = batches(rows, FIND_BATCH);
     const answers = [];
     for (const batch of batchRows) {
@@ -88,7 +92,15 @@ export function installExcelData(ctx) {
       answers.push(r.body);
     }
     const merged = mergeFindAnswers(batchRows, answers);
-    if (!merged) { status(tx("Satırlar aranamadı: sunucuya ulaşılamadı.")); return null; }
+    if (!merged) status(tx("Satırlar aranamadı: sunucuya ulaşılamadı."));
+    return merged;
+  }
+
+  // rows: [{ row, keys }] -> { rowIds: Map(row -> ids), unmatchedRows: [row], building } or null (stale, failed, declined;
+  // the status line says why, a declined load also posts `cancelled { of }`).
+  async function loadAndMatch(rows, isStale, of) {
+    const merged = await findRows(rows, isStale);
+    if (!merged) return null;
     const files = merged.files.filter((f) => ctx.items.has(f.id));
     const missing = files.map((f) => f.id).filter((id) => !ctx.models.has(id));
     if (missing.length) {
@@ -243,15 +255,146 @@ export function installExcelData(ctx) {
     if (had) status(tx("Renkler kaldırıldı."));
   }
 
+  // the host's rows: [{ row, keys }] with a sheet row number
+  const rowsOf = (msg) => (Array.isArray(msg.rows) ? msg.rows : [])
+    .filter((r) => r && Number.isFinite(r.row)).map((r) => ({ row: r.row, keys: r.keys || {} }));
+
+  // ---- E2: model attributes into the sheet -------------------------------------------------------------------------
+  const readChoices = () => {
+    try {
+      const all = JSON.parse(localStorage.getItem(COLS_KEY) || "{}");
+      return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+    } catch { return {}; }
+  };
+  const saveChoice = (c, choice) => {
+    try { const all = readChoices(); all[c] = choice; localStorage.setItem(COLS_KEY, JSON.stringify(all)); } catch { /* storage off */ }
+  };
+
+  let closeDialog = null;              // ends the open attribute dialog (with null = closed without writing)
+
+  // entries: [{ canon, name, on, mode }] in list order -> Promise of the chosen columns [{ name, mode }], or null
+  function askColumns(entries, info) {
+    const dlg = document.getElementById("fetchDlg"), list = document.getElementById("fetchList");
+    const filter = document.getElementById("fetchFilter"), write = document.getElementById("fetchWrite");
+    document.getElementById("fetchInfo").textContent = info;
+    filter.value = "";
+    list.textContent = "";
+    const refresh = () => { write.disabled = !entries.some((e) => e.on); };
+    for (const e of entries) {
+      const line = document.createElement("div");
+      line.className = "fd-line";
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = e.on;
+      const name = document.createElement("span");
+      name.textContent = e.name;
+      name.title = e.name;
+      label.append(box, name);
+      const mode = document.createElement("select");
+      for (const [value, text] of [["sum", tx("Toplam")], ["list", tx("Liste")]]) mode.add(new Option(text, value, false, e.mode === value));
+      const remember = () => { saveChoice(e.canon, { on: e.on, mode: e.mode }); refresh(); };
+      box.onchange = () => { e.on = box.checked; remember(); };
+      mode.onchange = () => { e.mode = mode.value; remember(); };
+      line.append(label, mode);
+      e.line = line;
+      list.append(line);
+    }
+    if (!entries.length) {
+      const none = document.createElement("div");
+      none.className = "hint";
+      none.textContent = tx("Bu bileşenlerde Excel'e yazılabilecek öznitelik yok.");
+      list.append(none);
+    }
+    filter.oninput = () => {
+      const text = filter.value.trim().toLocaleLowerCase("tr");
+      for (const e of entries) e.line.hidden = !!text && !e.name.toLocaleLowerCase("tr").includes(text);
+    };
+    refresh();
+    return new Promise((resolve) => {
+      const finish = (columns) => {
+        if (closeDialog !== finish) return;
+        closeDialog = null;
+        dlg.hidden = true;
+        resolve(columns);
+      };
+      closeDialog = finish;
+      write.onclick = () => finish(entries.filter((e) => e.on).map((e) => ({ name: e.name, mode: e.mode })));
+      document.getElementById("fetchCancel").onclick = cancelFetch;
+      dlg.hidden = false;
+      filter.focus();
+    });
+  }
+
+  /** "Vazgeç" / Esc in the attribute dialog: the fetch ends and the host gets `cancelled { of: "fetch" }`. */
+  function cancelFetch() {
+    if (!active || active.type !== "fetch") return;
+    cancelActive();                                      // closes the dialog (onCancel)
+    status(tx("Modelden getirme iptal edildi."));
+  }
+
+  async function fetchAttributes(msg, { req, isStale, release }) {
+    const rows = rowsOf(msg);
+    const found = await loadAndMatch(rows, isStale, "fetch");
+    if (!found) return;
+    const seen = new Set();                              // matched components, each read once
+    for (const ids of found.rowIds.values()) for (const id of ids) seen.add(id);
+    if (!found.rowIds.size) {                            // nothing to choose from: the host reports the rows not found
+      status(tx("Eşleşen bileşen yok: {m} satır modelde bulunamadı.", { m: found.unmatchedRows.length }));
+      post({ type: "attributes", columns: [], rows: [], skipped: 0, unmatchedRows: found.unmatchedRows });
+      return;
+    }
+    // key columns are never written: neither the key attributes nor the headers the host sent as keys are offered
+    const hidden = new Set((ctx.keyAttributes ? ctx.keyAttributes() : []).map(ctx.canon));
+    for (const r of rows) for (const k of Object.keys(r.keys)) hidden.add(ctx.canon(k));
+    const byName = new Map();                            // canon name -> { name: first spelling, values: Set }
+    for (const id of seen) {
+      for (const [k, v] of Object.entries(ctx.attributesOf(id) || {})) {
+        const c = ctx.canon(k);
+        if (!c || hidden.has(c)) continue;
+        if (!byName.has(c)) byName.set(c, { name: k, values: new Set() });
+        if (v !== undefined && v !== null) byName.get(c).values.add(v);
+      }
+    }
+    const saved = readChoices();
+    const entries = [...byName].map(([c, { name, values }]) => {
+      const s = saved[c] && typeof saved[c] === "object" ? saved[c] : {};
+      return { canon: c, name, on: s.on === true, mode: s.mode === "sum" || s.mode === "list" ? s.mode : defaultMode([...values]) };
+    }).sort((a, b) => a.name.localeCompare(b.name, "tr"));
+    req.onCancel = () => { if (closeDialog) closeDialog(null); };
+    release();                                           // show requests go on while the dialog is open
+    const columns = await askColumns(entries, tx("{r} satır {c} bileşenle eşleşti; {m} satır modelde bulunamadı.",
+      { r: found.rowIds.size, c: seen.size, m: found.unmatchedRows.length }));
+    if (!columns || isStale()) return;
+    const { rows: values, skipped } = aggregateRows(found.rowIds, ctx.attributesOf, columns);
+    post({ type: "attributes", columns, rows: values, skipped, unmatchedRows: found.unmatchedRows });
+    status(tx("{n} satır için {c} öznitelik Excel'e gönderildi.", { n: values.length, c: columns.length }));
+  }
+
+  // ---- E3: rows not found in any model (no model is loaded) --------------------------------------------------------
+  async function check(msg, { isStale }) {
+    const rows = rowsOf(msg);
+    const merged = await findRows(rows, isStale);
+    if (isStale()) return;                               // replaced: `cancelled` went out already
+    if (!merged) { post({ type: "cancelled", of: "check" }); return; }
+    if (merged.building) {                               // a partial index would report rows that do exist
+      status(tx(INDEX_PARTIAL));
+      post({ type: "cancelled", of: "check" });
+      return;
+    }
+    const missing = unmatchedRows(merged);
+    post({ type: "checked", total: rows.length, rows: missing });
+    status(tx("{m} / {n} satır modelde bulunamadı.", { m: missing.length, n: rows.length }));
+  }
+
   // ---- messages ----------------------------------------------------------------------------------------------------
-  // fetch / check: Task 7 fills these in; until then the request is queued like the others and answered `cancelled`.
-  const notYet = (type) => async () => { post({ type: "cancelled", of: type }); };
   const onUpdateProgress = () => {};    // E6 (Task 8)
 
   function onMessage(data) {
     switch (data && data.type) {
       case "colorize": startData("colorize", (job) => colorize(data, job)); return true;
-      case "fetch": case "check": startData(data.type, notYet(data.type)); return true;
+      case "fetch": startData("fetch", (job) => fetchAttributes(data, job)); return true;
+      case "check": startData("check", (job) => check(data, job)); return true;
       case "uncolor": uncolor(); return true;
       case "clear": ctx.xrayOthersOff(); ctx.setSelection([]); return true;   // no selection: nothing to x-ray around
       case "update-progress": onUpdateProgress(data); return true;
@@ -259,5 +402,5 @@ export function installExcelData(ctx) {
     }
   }
 
-  return { onMessage, features: FEATURES, busy, coloringXray, reapplyColoring };
+  return { onMessage, features: FEATURES, busy, coloringXray, reapplyColoring, cancelFetch };
 }
