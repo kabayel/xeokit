@@ -57,6 +57,7 @@ copy /y "%WV2_NATIVE%\win-x64\native\WebView2Loader.dll" "%DIST%\x64\" >nul || e
 copy /y "%HERE%kur.bat" "%DIST%\" >nul || exit /b 1
 copy /y "%HERE%kaldir.bat" "%DIST%\" >nul || exit /b 1
 copy /y "%HERE%OKUBENI.txt" "%DIST%\" >nul || exit /b 1
+copy /y "%HERE%guncelle.ps1" "%DIST%\" >nul || exit /b 1
 
 rem ---- Signing (optional, see the top)
 set "SIGNARGS="

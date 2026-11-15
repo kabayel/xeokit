@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 
 namespace KTechAddons
@@ -610,6 +611,32 @@ namespace KTechAddons
             foreach (var f in ExpectedPackageFiles)
                 if (!present.Contains(f)) problems.Add("Pakette eksik dosya: " + f);
             return problems;
+        }
+
+        // The full path an entry of the update package is extracted to, inside the folder `stage`; null when it would land
+        // outside it (or on the folder itself), or when the name has a ':' anywhere (a drive, an alternate data stream) or
+        // characters a path cannot hold.  A name ending with / or \ is a folder and keeps its trailing \.
+        public static string StageEntryPath(string stage, string entryName)
+        {
+            if (string.IsNullOrEmpty(stage) || string.IsNullOrEmpty(entryName) || entryName.IndexOf(':') >= 0) return null;
+            try
+            {
+                var root = Path.GetFullPath(stage).TrimEnd('\\') + "\\";
+                var full = Path.GetFullPath(Path.Combine(root, entryName.Replace('/', '\\')));
+                return full.Length > root.Length && full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full : null;
+            }
+            catch (ArgumentException)
+            {
+                return null;   // invalid characters
+            }
+            catch (NotSupportedException)
+            {
+                return null;
+            }
+            catch (PathTooLongException)
+            {
+                return null;
+            }
         }
     }
 }

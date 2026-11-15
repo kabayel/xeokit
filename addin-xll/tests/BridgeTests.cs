@@ -287,6 +287,20 @@ namespace KTechAddons.Tests
             Check("PackageProblems: /abs", DataPlan.PackageProblems(full.Concat(new[] { "/abs" })).Count == 1);
             Check("PackageProblems: empty package lists all seven", DataPlan.PackageProblems(new string[0]).Count == 7);
 
+            // StageEntryPath
+            var stageDir = @"C:\Users\u\AppData\Local\K-Tech_addons-update\1.2.1";
+            Check("StageEntryPath: a file lands inside the stage",
+                DataPlan.StageEntryPath(stageDir, "kur.bat") == stageDir + @"\kur.bat");
+            Check("StageEntryPath: / becomes \\", DataPlan.StageEntryPath(stageDir + @"\", "x64/WebView2Loader.dll") == stageDir + @"\x64\WebView2Loader.dll");
+            Check("StageEntryPath: a folder entry", DataPlan.StageEntryPath(stageDir, "x86/") == stageDir + @"\x86\");
+            Check("StageEntryPath: .. out of the stage", DataPlan.StageEntryPath(stageDir, "../kur.bat") == null);
+            Check("StageEntryPath: .. into a sibling with the same prefix", DataPlan.StageEntryPath(stageDir, @"..\1.2.10\kur.bat") == null);
+            Check("StageEntryPath: rooted", DataPlan.StageEntryPath(stageDir, @"\Windows\x.dll") == null && DataPlan.StageEntryPath(stageDir, "/x.dll") == null);
+            Check("StageEntryPath: a drive", DataPlan.StageEntryPath(stageDir, @"D:\x.dll") == null);
+            Check("StageEntryPath: a colon anywhere (stream)", DataPlan.StageEntryPath(stageDir, "kur.bat:evil") == null);
+            Check("StageEntryPath: the stage itself", DataPlan.StageEntryPath(stageDir, "./") == null && DataPlan.StageEntryPath(stageDir, "") == null);
+            Check("StageEntryPath: an invalid name", DataPlan.StageEntryPath(stageDir, "a|b") == null);
+
             // SheetCache
             var cache = new SheetCache();
             int reads = 0;

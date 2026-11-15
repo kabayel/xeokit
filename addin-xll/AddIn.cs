@@ -3,9 +3,11 @@
 // ExcelLink, which does the work.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using ExcelDna.Integration;
 using ExcelDna.Integration.CustomUI;
@@ -31,6 +33,7 @@ namespace KTechAddons
         static Action<string> onAttributes;
         static Action<string> onChecked;
         static Action<string> onCancelled;
+        static Action<string> onUpdate;
         static PendingRun pending;          // a ribbon request waiting for the page's "ready" (the latest one only)
 
         sealed class PendingRun
@@ -174,12 +177,14 @@ namespace KTechAddons
                 onChecked = json => Guard("checked", () =>
                     ExcelAsyncUtil.QueueAsMacro(() => Guard("checked", () => current.OnChecked(json))));
                 onCancelled = json => Guard("cancelled", () => Log.Write("page cancelled " + json));
+                onUpdate = json => Guard("update", () => StartUpdate(pane, json));
                 pane.Ready += onReady;
                 pane.Picked += onPicked;
                 pane.Colorized += onColorized;
                 pane.Attributes += onAttributes;
                 pane.Checked += onChecked;
                 pane.Cancelled += onCancelled;
+                pane.UpdateRequested += onUpdate;
                 // Show() has started the navigation by the time this runs, so the pane knows its server address.
                 ExcelAsyncUtil.QueueAsMacro(() => Guard("keys", () =>
                 {
@@ -198,6 +203,7 @@ namespace KTechAddons
                 linkedPane.Attributes -= onAttributes;
                 linkedPane.Checked -= onChecked;
                 linkedPane.Cancelled -= onCancelled;
+                linkedPane.UpdateRequested -= onUpdate;
             }
             linkedPane = null;
             link = null;
@@ -208,6 +214,24 @@ namespace KTechAddons
             onAttributes = null;
             onChecked = null;
             onCancelled = null;
+            onUpdate = null;
+        }
+
+        // The page's "update { version }" (its Güncelle button): the package is downloaded from this pane's server address only
+        // and staged; Updater reports to the page's update bar ("update-progress").  Installing waits until Excel has closed.
+        static void StartUpdate(ViewerPane pane, string json)
+        {
+            var message = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+            object value = null;
+            if (message != null) message.TryGetValue("version", out value);
+            var version = Convert.ToString(value, CultureInfo.InvariantCulture);
+            Log.Write("update " + version + " requested from " + pane.ServerUrl);
+            var running = Updater.StartAsync(pane.ServerUrl, version, (state, text) => pane.Post(new Dictionary<string, object>
+            {
+                { "type", "update-progress" },
+                { "state", state },
+                { "text", text },
+            }));   // never throws
         }
 
         // The page is up: take its key list (or ask the server), then send the current selection and run the ribbon request
