@@ -494,9 +494,11 @@ export function installAttrTable(ctx) {
     if (dlg.hidden || placing) return;
     clearTimeout(sizeTimer);
     sizeTimer = setTimeout(() => {
-      if (dlg.hidden || !dlg.style.width) return;
-      const r = dlg.getBoundingClientRect();
-      saved = { ...saved, width: Math.round(r.width), height: Math.round(r.height) };
+      // the inline size the corner wrote (not the shown one: max-width / max-height shrink it in a narrow window, and
+      // that must not become the saved size)
+      const width = parseFloat(dlg.style.width), height = parseFloat(dlg.style.height);
+      if (dlg.hidden || !num(width) || !num(height) || (width === saved.width && height === saved.height)) return;
+      saved = { ...saved, width: Math.round(width), height: Math.round(height) };
       writeJson(boxKey, saved);
     }, 300);
   }).observe(dlg);
