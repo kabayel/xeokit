@@ -221,12 +221,15 @@ namespace KTechAddons
             return !string.IsNullOrEmpty(uri.Host);
         }
 
-        // Whether a selection on `sheetName` is sent to the viewer: never on the "Ayarlar" sheet; only on the "Sayfa" sheet
+        // Name of the sheet the add-in writes its "not found in any model" report to; never treated as data.
+        public const string ReportSheetName = "Eşleşmeyenler";
+
+        // Whether a selection on `sheetName` is sent to the viewer: never on the "Ayarlar" or report sheet; only on the "Sayfa" sheet
         // when one is set; on any sheet otherwise.  Names are compared in canon form.
         public static bool ShouldHandle(string sheetName, string settingSheet)
         {
             var name = Canon(sheetName);
-            if (name == "AYARLAR") return false;
+            if (name == "AYARLAR" || name == Canon(ReportSheetName)) return false;
             if (string.IsNullOrEmpty(settingSheet)) return true;
             return name == Canon(settingSheet);
         }

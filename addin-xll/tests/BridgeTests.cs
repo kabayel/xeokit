@@ -46,7 +46,7 @@ namespace KTechAddons.Tests
 
         static int Main()
         {
-            try { Run(); }
+            try { Run(); RunData(); }
             catch (Exception e) { failed++; Console.WriteLine("FAIL: unexpected exception: " + e); }
             Console.WriteLine("BridgeTests: " + passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -171,6 +171,163 @@ namespace KTechAddons.Tests
             Check("DefaultKeyAttributes is the shared default list", Bridge.DefaultKeyAttributes.SequenceEqual(new[] {
                 "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
                 "Test Company", "Montage Company", }));
+        }
+
+        static ColorRow CR(int row, string color, string text) => new ColorRow { Row = row, Color = color, Text = text, Keys = new Dictionary<string, string>() };
+
+        static FetchedRow F(int row, params object[] values) => new FetchedRow { Row = row, Values = values };
+
+        static ColumnWrite Col(WritePlan p, string header) => p.Columns.FirstOrDefault(c => c.Header == header);
+
+        // Colour, fetch planning, report, update helpers and the sheet cache (DataPlan.cs, SheetCache.cs).
+        static void RunData()
+        {
+            // FindColorColumn
+            Check("FindColorColumn: COLOR header", DataPlan.FindColorColumn(new object[] { "A", "Color", "B" }) == 1);
+            Check("FindColorColumn: Renk header, canon", DataPlan.FindColorColumn(new object[] { "A", " renk ", "B" }) == 1);
+            Check("FindColorColumn: first of two", DataPlan.FindColorColumn(new object[] { "Renk", "Color" }) == 0);
+            Check("FindColorColumn: none", DataPlan.FindColorColumn(new object[] { "A", "B", null }) == -1);
+
+            // HexFromOle
+            Check("HexFromOle: BGR 0x0050B0", DataPlan.HexFromOle(0x0050B0) == "#b05000");
+            Check("HexFromOle: null is white", DataPlan.HexFromOle(null) == "#ffffff");
+            Check("HexFromOle: 0xFFFFFF is white", DataPlan.HexFromOle(0xFFFFFF) == "#ffffff");
+
+            // GroupByColor
+            var groups = DataPlan.GroupByColor(new[] {
+                CR(2, "#00B050", "Montajlı"), CR(3, "#ffffff", ""), CR(4, "#00b050", "montajlı"), CR(5, "#FF0000", "A"),
+                CR(6, "#FF0000", "B"), CR(7, "#ffffff", ""), CR(8, "#FFFF00", "Sipariş") });
+            Check("GroupByColor: first-seen order, case-insensitive colour",
+                groups.Count == 4 && groups[0].Rows.Count == 2 && groups[1].Rows.Count == 2 && groups[2].Rows.Count == 2);
+            Check("GroupByColor: common text is the label (first spelling)", groups[0].Label == "Montajlı");
+            Check("GroupByColor: white without text is Renksiz", groups[1].Label == "Renksiz");
+            Check("GroupByColor: mixed text gives the upper-case colour", groups[2].Label == "#FF0000");
+            Check("GroupByColor: single row text", groups[3].Label == "Sipariş");
+            var mixedWhite = DataPlan.GroupByColor(new[] { CR(1, "#ffffff", "x"), CR(2, "#ffffff", "y") });
+            Check("GroupByColor: white with mixed text is Renksiz", mixedWhite[0].Label == "Renksiz");
+            var partial = DataPlan.GroupByColor(new[] { CR(1, "#00b050", "Montajlı"), CR(2, "#00b050", "") });
+            Check("GroupByColor: an empty text among rows gives the colour", partial[0].Label == "#00B050");
+            Check("GroupByColor: no rows", DataPlan.GroupByColor(new ColorRow[0]).Count == 0);
+
+            // SelectedRows
+            var sel = DataPlan.SelectedRows(new[] { new RowSpan { First = 5, Count = 3 }, new RowSpan { First = 9, Count = 2 } },
+                new HashSet<int> { 6 }, 1, 100);
+            Check("SelectedRows: areas 5-7 and 9-10 without hidden 6", Same(sel, 5, 7, 9, 10));
+            var withHeader = DataPlan.SelectedRows(new[] { new RowSpan { First = 1, Count = 4 } }, new HashSet<int>(), 1, 100);
+            Check("SelectedRows: an area containing the header drops it", Same(withHeader, 2, 3, 4));
+            var overlap = DataPlan.SelectedRows(new[] { new RowSpan { First = 3, Count = 3 }, new RowSpan { First = 4, Count = 5 } },
+                new HashSet<int>(), 1, 6);
+            Check("SelectedRows: overlap is a union, cut at the last row", Same(overlap, 3, 4, 5, 6));
+            var whole = DataPlan.SelectedRows(new[] { new RowSpan { First = 1, Count = 1048576 } }, new HashSet<int> { 3 }, 1, 5);
+            Check("SelectedRows: a whole column is cut to the used rows", Same(whole, 2, 4, 5));
+            Check("SelectedRows: nothing", DataPlan.SelectedRows(new RowSpan[0], new HashSet<int>(), 1, 5).Count == 0);
+
+            // PlanWrite: used[0] is the header and sits on sheet row 10
+            var used = new[] {
+                R("Pipeline Reference", "WEIGHT", "Not", "WEIGHT"),
+                R("L1", 5.0, "x", null),
+                R("L2", null, null, null),
+                R("L3", 7.0, "", null) };
+            var plan = DataPlan.PlanWrite(used, 10, new[] { "Pipeline Reference" }, new[] { "Weight", "Pipeline-Reference", "Ağırlık", "Not" },
+                new[] { F(11, 5.0 + 1e-12, "yeni", 2.5, "x"), F(12, 3.0, "k", null, null), F(13, 9.0, "z", 1.0, "q"), F(14, null, null, null, null) });
+            var w = Col(plan, "Weight");
+            Check("PlanWrite: the first of two WEIGHT headers is reused", w != null && !w.IsNew && w.Column == 1);
+            Check("PlanWrite: unchanged number within 1e-9 and null are not written",
+                w != null && w.Cells.Count == 2 && w.Cells[0].Row == 12 && w.Cells[1].Row == 13 && (double)w.Cells[1].Value == 9.0);
+            Check("PlanWrite: key attribute is skipped", plan.Columns.All(c => Bridge.Canon(c.Header) != "PIPELINEREFERENCE"));
+            var wNew = Col(plan, "Ağırlık");
+            Check("PlanWrite: missing column appended at used width", wNew != null && wNew.IsNew && wNew.Column == 4
+                && wNew.Cells.Count == 2 && wNew.Cells[0].Row == 11 && (double)wNew.Cells[0].Value == 2.5 && wNew.Cells[1].Row == 13);
+            var not = Col(plan, "Not");
+            Check("PlanWrite: unchanged text is not written", not != null && !not.IsNew && not.Column == 2
+                && not.Cells.Count == 1 && (string)not.Cells[0].Value == "q" && not.Cells[0].Row == 13);
+            Check("PlanWrite: cell total", plan.Cells == 5 && plan.Columns.Count == 3);
+            Check("PlanWrite: only the non-empty cell that changes is an overwrite (row 13 weight 7 -> 9)", plan.Overwrites == 1);
+            var second = DataPlan.PlanWrite(used, 10, new string[0], new[] { "N1", "N2" }, new[] { F(11, null, "a"), F(12, "b", "c") });
+            Check("PlanWrite: new columns in attrNames order", second.Columns.Count == 2 && second.Columns[0].Column == 4 && second.Columns[1].Column == 5);
+            var gap = DataPlan.PlanWrite(used, 10, new string[0], new[] { "N1", "N2" }, new[] { F(11, null, "a") });
+            Check("PlanWrite: a new column with nothing to write is not added", gap.Columns.Count == 1 && gap.Columns[0].Header == "N2" && gap.Columns[0].Column == 4);
+            var beyond = DataPlan.PlanWrite(used, 10, new string[0], new[] { "WEIGHT" }, new[] { F(20, 1.0), F(9, 2.0) });
+            Check("PlanWrite: rows below the used range write onto empty cells, rows above are ignored",
+                beyond.Cells == 1 && beyond.Overwrites == 0 && beyond.Columns[0].Cells[0].Row == 20);
+
+            // ReportHeader / ReportLine
+            var head = DataPlan.ReportHeader(new DateTime(2026, 11, 15, 9, 5, 0), "Veri", 3, 120);
+            Check("ReportHeader: date, sheet, count, limitation note",
+                head.Length == 4 && head[0].Contains("2026-11-15 09:05") && head[1].Contains("Veri") && head[2] == "3 / 120 satır eşleşmedi"
+                && head[3].Contains("farklı bileşenlerde"));
+            var line = DataPlan.ReportLine(new ReportRow {
+                Row = 7, Keys = D("ISOKEY-Unique", "12-ABC-003", "UID", "u1"),
+                Missing = new List<KeyValuePair<string, string>> {
+                    new KeyValuePair<string, string>("ISOKEY-Unique", "12-ABC-003"), new KeyValuePair<string, string>("UID", "u1") } },
+                new[] { "UID", "Name", "ISOKEY-Unique" });
+            Check("ReportLine: row, key values in order, missing text",
+                line.Length == 5 && (int)line[0] == 7 && (string)line[1] == "u1" && (string)line[2] == "" && (string)line[3] == "12-ABC-003"
+                && (string)line[4] == "ISOKEY-Unique: 12-ABC-003; UID: u1");
+
+            // IsNewerVersion
+            Check("IsNewerVersion: newer", DataPlan.IsNewerVersion("1.2.1", "1.2.0"));
+            Check("IsNewerVersion: equal", !DataPlan.IsNewerVersion("1.2.0", "1.2.0"));
+            Check("IsNewerVersion: older", !DataPlan.IsNewerVersion("1.1.9", "1.2.0"));
+            Check("IsNewerVersion: 1.10 beats 1.9", DataPlan.IsNewerVersion("1.10.0", "1.9.0"));
+            Check("IsNewerVersion: unparsable latest", !DataPlan.IsNewerVersion("x", "1.2.0"));
+            Check("IsNewerVersion: unparsable current", !DataPlan.IsNewerVersion("1.2.1", null));
+
+            // PackageProblems
+            var full = new[] { "K-Tech_addons-AddIn-packed.xll", "K-Tech_addons-AddIn64-packed.xll", "x86/WebView2Loader.dll",
+                "x64\\WebView2Loader.dll", "KUR.BAT", "kaldir.bat", "guncelle.ps1", "OKUBENI.txt" };
+            Check("PackageProblems: full list (mixed separators, case) is OK", DataPlan.PackageProblems(full).Count == 0);
+            Check("PackageProblems: missing guncelle.ps1", DataPlan.PackageProblems(full.Where(n => n != "guncelle.ps1")).Count == 1);
+            Check("PackageProblems: ..\\kur.bat", DataPlan.PackageProblems(full.Concat(new[] { "..\\kur.bat" })).Count == 1);
+            Check("PackageProblems: sub/../x", DataPlan.PackageProblems(full.Concat(new[] { "sub/../x.dll" })).Count == 1);
+            Check("PackageProblems: C:\\x.dll", DataPlan.PackageProblems(full.Concat(new[] { "C:\\x.dll" })).Count == 1);
+            Check("PackageProblems: /abs", DataPlan.PackageProblems(full.Concat(new[] { "/abs" })).Count == 1);
+            Check("PackageProblems: empty package lists all seven", DataPlan.PackageProblems(new string[0]).Count == 7);
+
+            // SheetCache
+            var cache = new SheetCache();
+            int reads = 0;
+            Func<object[][]> read = () => { reads++; return new[] { R(reads) }; };
+            var a1 = cache.Get("wb|A", "A1:B2", read);
+            var a2 = cache.Get("wb|A", "A1:B2", read);
+            Check("SheetCache: same address is served from the cache", reads == 1 && ReferenceEquals(a1, a2) && cache.Version("wb|A") == 0);
+            cache.Get("wb|A", "A1:B3", read);
+            Check("SheetCache: a new address re-reads and bumps the version", reads == 2 && cache.Version("wb|A") == 1);
+            cache.Get("wb|B", "A1", read); cache.Get("wb|C", "A1", read); cache.Get("wb|D", "A1", read);
+            cache.Get("wb|A", "A1:B3", read);          // A is the most recently used now; B is the oldest
+            cache.Get("wb|E", "A1", read);             // the 5th key evicts B
+            reads = 0;
+            cache.Get("wb|A", "A1:B3", read); cache.Get("wb|C", "A1", read); cache.Get("wb|D", "A1", read); cache.Get("wb|E", "A1", read);
+            Check("SheetCache: the 5th key evicts only the least recently used", reads == 0);
+            cache.Get("wb|B", "A1", read);
+            Check("SheetCache: the evicted key is read again", reads == 1);
+            var c2 = new SheetCache();
+            c2.Get("x|1", "A1", read); c2.Get("x|2", "A1", read); c2.Get("y|1", "A1", read);
+            reads = 0;
+            c2.Drop("x|1");
+            Check("SheetCache: Drop bumps the version once", c2.Version("x|1") == 1 && c2.Version("x|2") == 0);
+            c2.Get("x|1", "A1", read);
+            Check("SheetCache: a dropped key is read again", reads == 1 && c2.Version("x|1") == 1);
+            c2.Drop("x|1"); c2.Drop("x|1");
+            Check("SheetCache: Version +1 per drop", c2.Version("x|1") == 3);
+            c2.Drop("never|seen");
+            Check("SheetCache: dropping an unknown key still bumps", c2.Version("never|seen") == 1);
+            reads = 0;
+            c2.Forget("x|2");
+            Check("SheetCache: Forget does not bump the version", c2.Version("x|2") == 0);
+            c2.Get("x|2", "A1", read);
+            Check("SheetCache: a forgotten key is read again, version still 0", reads == 1 && c2.Version("x|2") == 0);
+            c2.DropWorkbook("x");
+            Check("SheetCache: DropWorkbook bumps that workbook's keys only", c2.Version("x|1") == 4 && c2.Version("x|2") == 1 && c2.Version("y|1") == 0);
+            reads = 0;
+            c2.Get("y|1", "A1", read); c2.Get("x|1", "A1", read);
+            Check("SheetCache: DropWorkbook keeps other workbooks cached", reads == 1);
+            c2.DropWorkbook("xy");
+            Check("SheetCache: workbook match is exact (xy does not drop x|...)", c2.Version("x|1") == 4);
+
+            // The report sheet is never data
+            Check("ShouldHandle: the report sheet is never data", !Bridge.ShouldHandle("Eşleşmeyenler", null));
+            Check("Bridge.ReportSheetName", Bridge.ReportSheetName == "Eşleşmeyenler");
         }
     }
 }

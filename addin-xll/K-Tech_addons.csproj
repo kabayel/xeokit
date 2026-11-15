@@ -39,6 +39,7 @@
   <ItemGroup>
     <Compile Include="AddIn.cs" />
     <Compile Include="Bridge.cs" />
+    <Compile Include="DataPlan.cs" />
     <Compile Include="ExcelLink.cs" />
     <Compile Include="KeyAttributes.cs" />
     <Compile Include="Log.cs" />
@@ -46,6 +47,7 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Ribbon.cs" />
     <Compile Include="ServerUrlForm.cs" />
+    <Compile Include="SheetCache.cs" />
     <Compile Include="Settings.cs" />
     <Compile Include="ViewerPane.cs" />
   </ItemGroup>
