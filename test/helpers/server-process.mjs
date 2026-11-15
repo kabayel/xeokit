@@ -1,4 +1,4 @@
-// Starts server.mjs as a child process for the HTTP tests: its own temp folder (models, settings, index, .env), port 0,
+// Starts server.mjs as a child process for the HTTP tests: its own temp folder (models, settings, index, .env, users), port 0,
 // and an environment without any database / mail setting, so the developer's own .env and models are never touched.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const serverFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "server.mjs");
-const SCRUB = /^(PG|SMTP_)|^(DATABASE_URL|PYIVIEWCAD_WEB_PASSWORD)$/;
+const SCRUB = /^(PG|SMTP_)|^(DATABASE_URL|PYIVIEWCAD_WEB_PASSWORD|USERS_DIR)$/;
 
 export async function startServer({ args = [], env = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xkt-test-"));
@@ -18,7 +18,7 @@ export async function startServer({ args = [], env = {} } = {}) {
   const childEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SCRUB.test(k)));
   const child = spawn(process.execPath, [serverFile,
     "--models", path.join(dir, "models"), "--settings", path.join(dir, "viewer-settings.json"),
-    "--index", path.join(dir, "attribute-index.json"), "--env", path.join(dir, ".env"),
+    "--index", path.join(dir, "attribute-index.json"), "--env", path.join(dir, ".env"), "--users", path.join(dir, "users"),
     "--port", "0", "--host", "127.0.0.1", ...args], { env: { ...childEnv, ...env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
