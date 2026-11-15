@@ -16,7 +16,8 @@
 // With a PostgreSQL database (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD in .env next to this file or in the
 // environment; the pg package, `npm install`) every visitor logs in first (/login, the users table, db/user.mjs adds
 // users) and can share what the page shows: "Paylaş" stores the loaded files, grouping, colours, hidden components
-// and camera under a random token (shared_views) and /?share=<token> shows it to any logged-in user with the link.
+// and camera under a random token (shared_views) with a note and a thumbnail; /?share=<token> shows it to any
+// logged-in user with the link, or only to the users it was shared with (db/shared-views.mjs: rules, SQL, the list).
 // Without a database no npm package is needed.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -25,6 +26,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "./db/password.mjs";
 import { applySchema } from "./db/schema.mjs";
+import * as sharedViews from "./db/shared-views.mjs";
 import { loadEnv } from "./db/env.mjs";
 import { addinOrigin, requestOrigin } from "./db/addin-origin.mjs";
 import { libFile, planFile } from "./db/static-file.mjs";
@@ -116,6 +118,10 @@ function connectDb() {
       await applySchema(p);                      // the tables, also the ones a newer version added
       pool = p; dbError = null;
       console.log(`database ready: ${process.env.PGDATABASE || "DATABASE_URL"} [login + sharing]`);
+      // views saved before search_text existed get their file paths, once, in the background (requests do not wait)
+      sharedViews.fillSearchPaths(p, pathsOf)
+        .then((n) => { if (n) console.log(`shared views: search text filled for ${n} older views`); })
+        .catch((e) => console.error("shared views search fill:", e.message || e));
     } catch (e) {
       dbError = String(e.message || e);
       console.error(`cannot use the database (${dbError}); checking again on the next request` +
@@ -492,62 +498,47 @@ async function logout(req, res) {
   sendJson(res, 200, {});
 }
 
-/** The shared view, only in its known shape: { files: [file ids], levels: [grouping keys], colors: { "#rrggbb": [ids] },
- *  hidden: [ids], selected: [ids], xray, camera: { eye, look, up, projection } }. */
-function cleanView(v) {
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw bad("görünüm eksik");
-  const ids = (list, max) => (Array.isArray(list) ? list : []).slice(0, max).map((s) => text(s, 300)).filter(Boolean);
-  const files = ids(v.files, 500).filter((id) => /^x[0-9a-f]{1,40}$/.test(id));
-  if (!files.length) throw bad("yüklü dosya yok: paylaşmak için önce dosya yükleyin");
-  const colors = {};
-  if (v.colors && typeof v.colors === "object" && !Array.isArray(v.colors)) {
-    for (const [hex, list] of Object.entries(v.colors).slice(0, 200)) {
-      const l = /^#[0-9a-f]{6}$/.test(hex) ? ids(list, 100000) : [];
-      if (l.length) colors[hex] = l;
-    }
+// ------------------------------------------------------------------------------------------ shared views
+// The rules and the SQL are in db/shared-views.mjs (its mayOpen is the access rule of every route here).
+/** The relative paths of the files with these ids that the last scan found (unknown ids skipped). */
+function pathsOf(ids) {
+  return ids.map((id) => index.get(id)?.rel).filter(Boolean);
+}
+const VIEW_ROUTE = /^\/api\/views\/([A-Za-z0-9_-]{10,40})(\/thumb)?$/;
+
+/** The shared-view routes (database mode, `session` signed in); false when `route` is none of them. */
+async function sharedViewRoutes(req, res, url, route, session) {
+  const m = req.method, view = VIEW_ROUTE.exec(route), share = /^\/api\/share\/([A-Za-z0-9_-]{10,40})$/.exec(route);
+  const answer = async (work) => {
+    try { sendJson(res, 200, await work()); }
+    catch (e) { sendJson(res, e.status || 500, { error: String(e.message || e) }); }
+    return true;
+  };
+  if (m === "POST" && route === "/api/share")
+    return answer(async () => sharedViews.createView(pool, session, await readBody(req, 8 * 1024 * 1024), pathsOf));
+  if (m === "GET" && share) return answer(() => sharedViews.openView(pool, session, share[1]));
+  if (m === "GET" && route === "/api/views") {
+    const p = url.searchParams;
+    return answer(() => sharedViews.listViews(pool, session, { scope: p.get("scope"), q: p.get("q"), offset: p.get("offset"), limit: p.get("limit") }));
   }
-  const vec = (a) => (Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? a.map(Number) : null);
-  const cam = v.camera && typeof v.camera === "object" ? v.camera : {};
-  const camera = vec(cam.eye) && vec(cam.look) && vec(cam.up)
-    ? { eye: vec(cam.eye), look: vec(cam.look), up: vec(cam.up), projection: cam.projection === "ortho" ? "ortho" : "perspective" } : null;
-  return { files, levels: ids(v.levels, 10), colors, hidden: ids(v.hidden, 200000), selected: ids(v.selected, 10000),
-           xray: v.xray === true, camera };
-}
-
-async function createShare(req, res, session) {
-  try {
-    const body = await readBody(req, 8 * 1024 * 1024);
-    const name = text(body.name, 120) || "Paylaşılan görünüm";
-    const view = cleanView(body.view);
-    const token = crypto.randomBytes(18).toString("base64url");
-    await pool.query("insert into shared_views (token, owner_id, name, view) values ($1, $2, $3, $4)", [token, session.userId, name, view]);
-    sendJson(res, 200, { token, name, url: "/?share=" + token });
-  } catch (e) {
-    sendJson(res, e.status || 500, { error: String(e.message || e) });
+  if (m === "GET" && route === "/api/views/unread") return answer(async () => ({ count: await sharedViews.unreadCount(pool, session.userId) }));
+  if (m === "POST" && route === "/api/views/read-all") return answer(async () => ({ updated: await sharedViews.readAll(pool, session.userId) }));
+  if (m === "GET" && route === "/api/users/pick") return answer(() => sharedViews.pickUsers(pool, session.userId, url.searchParams.get("q")));
+  if (!view) return false;
+  const [, token, thumb] = view;
+  if (thumb && m === "GET") {
+    try {
+      const image = await sharedViews.getThumb(pool, session, token);
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": image.length, "Cache-Control": "private, max-age=86400",
+                           "X-Content-Type-Options": "nosniff" });
+      res.end(image);
+    } catch (e) { sendJson(res, e.status || 500, { error: String(e.message || e) }); }
+    return true;
   }
-}
-
-async function getShare(res, token) {
-  const { rows } = await pool.query(
-    "select s.name, s.view, s.created_at, coalesce(nullif(u.display_name, ''), u.username) as owner " +
-    "from shared_views s join users u on u.id = s.owner_id where s.token = $1", [token]);
-  if (!rows.length) return sendJson(res, 404, { error: "Paylaşılan görünüm bulunamadı: bağlantı yanlış ya da silinmiş." });
-  const r = rows[0];
-  sendJson(res, 200, { name: r.name, owner: r.owner, createdAt: r.created_at, view: r.view });
-}
-
-/** The signed-in user's own saved views, newest first. */
-async function listViews(res, session) {
-  const { rows } = await pool.query(
-    "select token, name, created_at from shared_views where owner_id = $1 order by created_at desc limit 200", [session.userId]);
-  sendJson(res, 200, rows.map((r) => ({ token: r.token, name: r.name, createdAt: r.created_at, url: "/?share=" + r.token })));
-}
-
-/** Deletes one of the signed-in user's own saved views; someone else's (or a missing) token is a 404. */
-async function deleteView(res, session, token) {
-  const r = await pool.query("delete from shared_views where token = $1 and owner_id = $2", [token, session.userId]);
-  if (!r.rowCount) return sendJson(res, 404, { error: "Kayıtlı görünüm bulunamadı." });
-  sendJson(res, 200, { ok: true });
+  if (thumb && m === "PUT") return answer(async () => sharedViews.putThumb(pool, session, token, (await readBody(req, 400 * 1024)).thumb));
+  if (!thumb && m === "PATCH") return answer(async () => sharedViews.patchView(pool, session, token, await readBody(req, 64 * 1024)));
+  if (!thumb && m === "DELETE") return answer(() => sharedViews.deleteView(pool, session, token));
+  return false;
 }
 
 // ------------------------------------------------------------------------------------------ settings
@@ -972,9 +963,10 @@ const server = http.createServer(async (req, res) => {
   }
   const url = new URL(req.url, "http://localhost");
   const route = decodeURIComponent(url.pathname);
-  if (req.method === "POST") {                   // every POST: this site's own page, JSON
+  if (req.method !== "GET" && req.method !== "HEAD") {   // every change (POST, PATCH, PUT, DELETE): this site's own page
     if (!sameOrigin(req)) return sendJson(res, 403, { error: "foreign origin" });
-    if (!/^application\/json(;|$)/i.test(req.headers["content-type"] || "")) return sendJson(res, 415, { error: "JSON expected" });
+    if (req.method !== "DELETE" && !/^application\/json(;|$)/i.test(req.headers["content-type"] || ""))   // with a body: JSON
+      return sendJson(res, 415, { error: "JSON expected" });
   }
   if (route === "/i18n.js" && req.method !== "POST")   // the languages: every page, also the login and install pages
     return sendFile(req, res, path.join(pageDir, "i18n.js"), "application/javascript; charset=utf-8");
@@ -1005,7 +997,6 @@ const server = http.createServer(async (req, res) => {
       return redirect(res, "/login?next=" + encodeURIComponent(req.url));
     }
     if (req.method === "POST" && route === "/api/logout") return logout(req, res);
-    if (req.method === "POST" && route === "/api/share") return createShare(req, res, session);
     if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
     if (req.method === "GET" && route === "/api/index/values") return indexValues(res, url);
     if (req.method === "POST" && route === "/api/settings") return saveSettings(req, res, session);
@@ -1034,20 +1025,7 @@ const server = http.createServer(async (req, res) => {
       if (id && req.method === "POST") return pw ? resetPassword(req, res, Number(id)) : updateUser(req, res, session, Number(id));
       return sendJson(res, 405, { error: "method" });
     }
-    if (route === "/api/views" && req.method === "GET") {
-      try { return await listViews(res, session); }
-      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
-    }
-    const view = /^\/api\/views\/([A-Za-z0-9_-]{10,40})$/.exec(route);
-    if (view && req.method === "DELETE") {
-      try { return await deleteView(res, session, view[1]); }
-      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
-    }
-    const share = /^\/api\/share\/([A-Za-z0-9_-]{10,40})$/.exec(route);
-    if (share && req.method === "GET") {
-      try { return await getShare(res, share[1]); }
-      catch (e) { return sendJson(res, 500, { error: String(e.message || e) }); }
-    }
+    if (await sharedViewRoutes(req, res, url, route, session)) return;
   }
   if (req.method === "POST" && route === "/api/find") return findFiles(req, res);
   if (req.method === "GET" && route === "/api/index/values") return indexValues(res, url);
