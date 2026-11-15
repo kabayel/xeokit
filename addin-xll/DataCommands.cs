@@ -230,9 +230,10 @@ namespace KTechAddons
         }
 
         // Formula and error cells among the planned cells of the existing columns, read once per run of consecutive rows:
-        // HasFormula first (true / false / null when mixed), the formulas only for a mixed run; Value2 (errors arrive as
-        // Int32 codes) only for a run with a cell the cached values show as empty.  New columns lie right of the used
-        // range, where every cell is empty.  The answer is state(column, row) for DataPlan.GuardFormulas.
+        // HasFormula first (true / false / null when mixed), the formulas only for a mixed run; the live Value2 (errors
+        // arrive as Int32 codes, a value the stale cache missed is filled: DataPlan.LiveState) only for a run with a cell
+        // the cached values show as empty.  New columns lie right of the used range, where every cell is empty.  The
+        // answer is state(column, row) for DataPlan.GuardFormulas.
         static Func<int, int, CellState> CellStates(Excel.Worksheet sheet, int usedColumn, WritePlan plan, out int reads)
         {
             var states = new Dictionary<long, CellState>();
@@ -260,19 +261,20 @@ namespace KTechAddons
                         reads++;
                         for (int i = 0; i < n; i++) formula[i] = DataPlan.IsFormula(formulas[i]);
                     }
-                    var error = new bool[n];
-                    bool needErrors = false;
-                    for (int i = 0; i < n; i++) if (!formula[i] && !filled[run.FirstRow + i]) needErrors = true;
-                    if (needErrors)
+                    object[] values = null;
+                    bool needLive = false;
+                    for (int i = 0; i < n; i++) if (!formula[i] && !filled[run.FirstRow + i]) needLive = true;
+                    if (needLive)
                     {
                         object valueGrid = range.Value2;
-                        var values = DataPlan.ColumnCells(valueGrid, n);
+                        values = DataPlan.ColumnCells(valueGrid, n);
                         reads++;
-                        for (int i = 0; i < n; i++) error[i] = values[i] is int;
                     }
                     for (int i = 0; i < n; i++)
-                        if (formula[i] || error[i])
-                            states[StateKey(col.Column, run.FirstRow + i)] = new CellState { Formula = formula[i], Error = error[i] };
+                    {
+                        var st = DataPlan.LiveState(formula[i], values == null ? null : values[i]);
+                        if (st.Formula || st.Error || st.Filled) states[StateKey(col.Column, run.FirstRow + i)] = st;
+                    }
                 }
             }
             return (column, row) =>

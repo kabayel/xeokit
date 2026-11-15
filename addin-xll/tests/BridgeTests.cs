@@ -499,6 +499,16 @@ namespace KTechAddons.Tests
             Check("GuardFormulas: no formulas, no change", DataPlan.GuardFormulas(plan, (c, r) => default(CellState)).Cells == plan.Cells
                 && DataPlan.GuardFormulas(plan, (c, r) => default(CellState)).Overwrites == plan.Overwrites);
 
+            // a stale cache: row 3 reads "" in UsedValues but holds "x" now (typed with EnableEvents off, or a sheet swap)
+            var live = DataPlan.GuardFormulas(plan, (column, row) =>
+                DataPlan.LiveState(false, column == 1 && row == 3 ? (object)"x" : null));
+            Check("GuardFormulas: cached empty, live value is an overwrite", Col(live, "WEIGHT").Cells.Single(c => c.Row == 3).Filled
+                && live.Overwrites == plan.Overwrites + 1 && live.Cells == plan.Cells);
+            Check("LiveState: empty, text, number, error", !DataPlan.LiveState(false, null).Filled && !DataPlan.LiveState(false, "").Filled
+                && DataPlan.LiveState(false, "x").Filled && !DataPlan.LiveState(false, "x").Error && DataPlan.LiveState(false, 0.0).Filled
+                && DataPlan.LiveState(false, -2146826246).Error && DataPlan.LiveState(false, -2146826246).Filled
+                && DataPlan.LiveState(true, null).Formula);
+
             // the prompt and the status name the formula cells
             Check("WritePrompt: with formula cells", DataPlan.WritePrompt(120, 35, 3)
                 == "120 hücre yazılacak; 35 dolu hücrenin üzerine yazılacak; 3 formüllü hücre atlandı. Devam edilsin mi?  (Bu işlem Ctrl+Z ile geri alınamaz.)");

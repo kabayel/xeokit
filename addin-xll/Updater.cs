@@ -38,7 +38,8 @@ namespace KTechAddons
             public UpdateFailed(string message) : base(message) { }
         }
 
-        // 10 minutes for download and staging together; XKT_UPDATE_TIMEOUT_MS (tests) sets another limit.
+        // 10 minutes for the downloads (version.txt and the zip) together; the extraction afterwards is not timed.
+        // XKT_UPDATE_TIMEOUT_MS (tests) sets another limit.
         static TimeSpan UpdateTimeout
         {
             get
@@ -214,7 +215,12 @@ namespace KTechAddons
             long total = 0;
             try
             {
-                using (token.Register(() => response.Dispose()))
+                // runs on the token's timer thread: an exception there would end Excel (.NET Framework), so none leaves it
+                using (token.Register(() =>
+                {
+                    try { response.Dispose(); }
+                    catch (Exception ex) { Log.Write("update cancel " + ex.Message); }
+                }))
                 using (var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                 {
                     var buffer = new byte[81920];

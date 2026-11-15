@@ -64,11 +64,13 @@ namespace KTechAddons
     }
 
     // What the cached values cannot tell about a cell about to be written: it holds a formula (its result may read as ""),
-    // or an error value (#N/A ... reads as "" in the cache).
+    // an error value (#N/A ... reads as "" in the cache), or a value the cache missed (Filled: the live value is not
+    // empty although UsedValues says it is, e.g. typed while EnableEvents was off or after a sheet-name swap).
     public struct CellState
     {
         public bool Formula;
         public bool Error;
+        public bool Filled;
     }
 
     public sealed class ColumnWrite
@@ -394,7 +396,8 @@ namespace KTechAddons
         }
 
         // The plan without the cells that hold a formula (E2 never overwrites a formula: ruling R9), counted in
-        // FormulaSkipped; a cell holding an error value without a formula is filled, so writing it is an overwrite.
+        // FormulaSkipped; a cell holding an error value without a formula, or a live value the cached values missed, is
+        // filled, so writing it is an overwrite.
         // state(column, row): column as in ColumnWrite.Column, row the sheet row.  Columns left without cells are dropped.
         public static WritePlan GuardFormulas(WritePlan plan, Func<int, int, CellState> state)
         {
@@ -411,7 +414,7 @@ namespace KTechAddons
                         continue;
                     }
                     var c = cell;
-                    c.Filled = cell.Filled || st.Error;
+                    c.Filled = cell.Filled || st.Error || st.Filled;
                     kept.Cells.Add(c);
                     guarded.Cells++;
                     if (c.Filled) guarded.Overwrites++;
@@ -419,6 +422,14 @@ namespace KTechAddons
                 if (kept.Cells.Count > 0) guarded.Columns.Add(kept);
             }
             return guarded;
+        }
+
+        // A planned cell's state from what Excel answers now: HasFormula and the live Value2 (null when not read).  Errors
+        // arrive as Int32 codes; any value other than null or "" means the cell is filled, whatever the cache said.
+        public static CellState LiveState(bool formula, object value)
+        {
+            var text = value as string;
+            return new CellState { Formula = formula, Error = value is int, Filled = value != null && (text == null || text.Length > 0) };
         }
 
         // A one-column range's Value2 or Formula as `count` cells: Excel answers a scalar for one cell and an object[,] (any
