@@ -216,7 +216,8 @@ namespace KTechAddons
                     return;
                 }
                 var keyed = DataPlan.KeyedRows(cells, usedRow, keys, choice.Columns);
-                if (keyed.Count > 0)
+                bool anyKeyed = keyed.Count > 0;
+                if (anyKeyed)
                 {
                     // The rows to colour, without the rows a filter hides; hidden rows are read only on a filtered sheet and
                     // only between the first and the last keyed row.
@@ -246,9 +247,9 @@ namespace KTechAddons
                         return;
                     }
                 }
-                pane.ShowStatus(selectedOnly ? "Seçili satırlarda " + string.Join(", ", choice.Keys) + " değeri yok"
-                    : string.Join(", ", choice.Keys) + " değeri olan satır yok");
-                Log.Write(what + " skipped: no rows with a value in " + string.Join(", ", choice.Keys));
+                pane.ShowStatus(DataPlan.NoColorRowsStatus(selectedOnly, anyKeyed, choice.Keys));
+                Log.Write(what + " skipped: no " + (anyKeyed ? "visible " + (selectedOnly ? "selected " : "") : "") + "rows with a value in "
+                    + string.Join(", ", choice.Keys));
             }
             catch (Exception ex)
             {

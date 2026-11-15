@@ -279,6 +279,15 @@ namespace KTechAddons
             return rows;
         }
 
+        // Status when no row is left to colour.  anyKeyed: some row of the sheet has a value in the criterion keys, but every
+        // such row is hidden by the filter or (Seçilenleri) outside the selection.
+        public static string NoColorRowsStatus(bool selectedOnly, bool anyKeyed, IList<string> keys)
+        {
+            var k = string.Join(", ", keys ?? new string[0]);
+            if (anyKeyed) return (selectedOnly ? "Seçili görünür satırlarda " : "Görünen satırlarda ") + k + " değeri yok";
+            return selectedOnly ? "Seçili satırlarda " + k + " değeri yok" : k + " değeri olan satır yok";
+        }
+
         // "N satır, M renk gönderildi (ölçüt: key, ...)"
         public static string ColorizeStatus(int rows, int colors, IList<string> keys) =>
             rows.ToString(CultureInfo.InvariantCulture) + " satır, " + colors.ToString(CultureInfo.InvariantCulture)

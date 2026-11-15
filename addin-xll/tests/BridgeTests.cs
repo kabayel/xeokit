@@ -676,6 +676,16 @@ namespace KTechAddons.Tests
                 && colorRows[0].Color == "#50b000" && colorRows[1].Color == "#ffffff" && colorRows[0].Text == ""
                 && colorRows[0].Keys.Count == 1 && colorRows[0].Keys["Unique Spool"] == "S-1");
 
+            var spoolKey = new[] { "Unique Spool" };
+            Check("NoColorRowsStatus: Seçilenleri, no row of the sheet has the key", DataPlan.NoColorRowsStatus(true, false, spoolKey)
+                == "Seçili satırlarda Unique Spool değeri yok");
+            Check("NoColorRowsStatus: Tümünü, no row of the sheet has the key", DataPlan.NoColorRowsStatus(false, false, spoolKey)
+                == "Unique Spool değeri olan satır yok");
+            Check("NoColorRowsStatus: Seçilenleri, keyed rows only hidden or outside the selection",
+                DataPlan.NoColorRowsStatus(true, true, spoolKey) == "Seçili görünür satırlarda Unique Spool değeri yok");
+            Check("NoColorRowsStatus: Tümünü, keyed rows only hidden by the filter",
+                DataPlan.NoColorRowsStatus(false, true, new[] { "Pipeline Reference", "UID" }) == "Görünen satırlarda Pipeline Reference, UID değeri yok");
+
             Check("ColorizeStatus: rows, colours and the criterion", DataPlan.ColorizeStatus(139, 3, new[] { "Unique Spool" })
                 == "139 satır, 3 renk gönderildi (ölçüt: Unique Spool)");
         }
