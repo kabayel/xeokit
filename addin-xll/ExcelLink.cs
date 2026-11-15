@@ -364,7 +364,8 @@ namespace KTechAddons
             return new BlockFill { Color = Convert.ToInt32(color, CultureInfo.InvariantCulture) };
         }
 
-        // True when a "show" message was posted.
+        // The selected rows of the data sheet go to the viewer as "show": every area, only the selected columns as keys,
+        // no rows hidden by a filter, at most RowLimit; a whole-column selection is not sent.  True when a "show" was posted.
         bool Send(Excel.Worksheet sh, Excel.Range target)
         {
             if (selecting)
@@ -381,23 +382,39 @@ namespace KTechAddons
                 return false;
             }
 
+            // Every area of the selection counts.  A whole column (or the whole sheet) would send the first rows of the
+            // sheet and load their models, so it is not sent at all; a whole row is fine.
+            var rowAreas = new List<RowSpan>();
+            var colAreas = new List<RowSpan>();
+            int sheetRows = sh.Rows.Count;
+            foreach (object item in target.Areas)
+            {
+                var area = item as Excel.Range;
+                if (area == null) continue;
+                int areaRows = area.Rows.Count;
+                if (DataPlan.IsWholeColumnSelection(areaRows, sheetRows))
+                {
+                    pane.ShowStatus("Sütun seçimi modelde gösterilmez.");
+                    Log.Write("show skipped: whole column");
+                    return false;
+                }
+                rowAreas.Add(new RowSpan { First = area.Row, Count = areaRows });
+                colAreas.Add(new RowSpan { First = area.Column, Count = area.Columns.Count });
+            }
+            var colHull = DataPlan.Hull(colAreas);
+            if (colHull == null) return false;
+
             var used = sh.UsedRange;
             int usedRow = used.Row, usedColumn = used.Column, usedRows = used.Rows.Count, columns = used.Columns.Count;
-            // The first row of the used range is the header, so rows and header line up even when the data starts at C3.
-            var window = Bridge.SelectionWindow(target.Row, target.Rows.Count, usedRow, usedRows, usedRow, RowLimit);
-            if (window == null)
-            {
-                pane.ShowStatus("");
-                Log.Write("show skipped: empty");
-                return false;
-            }
-            var colWindow = Bridge.ColumnWindow(target.Column, target.Columns.Count, usedColumn, columns);
+            int lastRow = usedRow + usedRows - 1;
+            var colWindow = Bridge.ColumnWindow(colHull.Value.First, colHull.Value.Count, usedColumn, columns);
             if (colWindow == null)
             {
                 pane.ShowStatus("");
                 Log.Write("show skipped: empty");
                 return false;
             }
+            // The first row of the used range is the header, so rows and header line up even when the data starts at C3.
             usedColumn = colWindow.Value.Row;           // only the selected columns are keys (a whole row keeps them all)
             columns = colWindow.Value.Count;
             var keys = KeyAttributes.Current;
@@ -408,9 +425,21 @@ namespace KTechAddons
                 Log.Write("show skipped: no key column");
                 return false;
             }
-            var win = window.Value;
-            var rows = Values(Block(sh, win.Row, usedColumn, win.Count, columns));
-            var found = Bridge.RowsFromRange(header, rows, keys);
+            // Rows hidden by a filter are not sent (rows hidden by hand still are, as in Modelden getir); at most RowLimit.
+            Func<int, int, bool?> readHidden = null;
+            if (Filtered(sh)) readHidden = (row, n) => RowsHidden(sh, row, n);
+            var chosen = DataPlan.FirstSelectedRows(rowAreas, usedRow, lastRow, RowLimit + 1, HiddenChunk, readHidden);
+            bool capped = chosen.Count > RowLimit;
+            if (capped) chosen.RemoveAt(chosen.Count - 1);
+            if (chosen.Count == 0)
+            {
+                pane.ShowStatus("");
+                Log.Write("show skipped: empty");
+                return false;
+            }
+            var rows = new List<object[]>(chosen.Count);   // the key cells, one block read per run of consecutive rows
+            foreach (var run in DataPlan.RowRuns(chosen)) rows.AddRange(Values(Block(sh, run.First, usedColumn, run.Count, columns)));
+            var found = Bridge.RowsFromRange(header, rows.ToArray(), keys);
             if (found.Count == 0)
             {
                 pane.ShowStatus("");
@@ -421,8 +450,8 @@ namespace KTechAddons
             var json = serializer.Serialize(new Dictionary<string, object> { { "type", "show" }, { "rows", found } });
             lastShow = json;
             pane.PostShow(json);
-            Log.Write("show " + found.Count + " rows");
-            if (win.Capped)
+            Log.Write("show " + found.Count + " rows (" + rowAreas.Count + " areas" + (readHidden != null ? ", filtered" : "") + ")");
+            if (capped)
             {
                 pane.ShowStatus("İlk " + RowLimit + " satır gösteriliyor.");
                 Log.Write("capped");

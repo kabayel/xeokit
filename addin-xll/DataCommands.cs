@@ -314,14 +314,18 @@ namespace KTechAddons
             {
                 long from = Math.Max((long)a.First, (long)headerRow + 1), to = Math.Min((long)a.First + a.Count - 1, lastRow);
                 if (to < from) continue;
-                var part = DataPlan.HiddenRows((int)from, (int)(to - from + 1), HiddenChunk, (row, rows) =>
-                {
-                    object h = Block(sheet, row, 1, rows, 1).EntireRow.Hidden;
-                    return h is bool ? (bool?)(bool)h : null;
-                });
+                var part = DataPlan.HiddenRows((int)from, (int)(to - from + 1), HiddenChunk, (row, rows) => RowsHidden(sheet, row, rows));
                 hidden.UnionWith(part);
             }
             return hidden;
+        }
+
+        // EntireRow.Hidden of `rows` sheet rows from `row`: true (all hidden), false (none) or null (mixed), the answer
+        // DataPlan.HiddenRows and DataPlan.FirstSelectedRows read.  Used by Modelden getir and the selection (Send).
+        static bool? RowsHidden(Excel.Worksheet sheet, int row, int rows)
+        {
+            object h = Block(sheet, row, 1, rows, 1).EntireRow.Hidden;
+            return h is bool ? (bool?)(bool)h : null;
         }
 
         // ---- E3: Eşleşmeyenleri bul -------------------------------------------------------------------------------------

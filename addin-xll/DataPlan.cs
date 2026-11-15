@@ -264,6 +264,60 @@ namespace KTechAddons
             return rows.ToList();
         }
 
+        // A selection that spans every row of the sheet (a whole column, or the whole sheet): sheetRows is
+        // Worksheet.Rows.Count.  Such a selection is not sent to the model; a whole row is fine.
+        public static bool IsWholeColumnSelection(int selRows, int sheetRows) => sheetRows > 0 && selRows >= sheetRows;
+
+        // Sheet rows as runs of consecutive rows, ascending (repeats count once): one block read per run.
+        public static List<RowSpan> RowRuns(IEnumerable<int> rows)
+        {
+            var runs = new List<RowSpan>();
+            foreach (var r in new SortedSet<int>(rows))
+            {
+                if (runs.Count > 0 && runs[runs.Count - 1].First + runs[runs.Count - 1].Count == r)
+                {
+                    var last = runs[runs.Count - 1];
+                    last.Count++;
+                    runs[runs.Count - 1] = last;
+                }
+                else runs.Add(new RowSpan { First = r, Count = 1 });
+            }
+            return runs;
+        }
+
+        // The span from the first start to the last end of `spans` (the columns of every area); null when there is none.
+        public static RowSpan? Hull(IList<RowSpan> spans)
+        {
+            if (spans == null || spans.Count == 0) return null;
+            long first = spans.Min(s => (long)s.First), end = spans.Max(s => (long)s.First + s.Count);
+            return new RowSpan { First = (int)first, Count = (int)(end - first) };
+        }
+
+        // The first `want` selected rows (SelectedRows: every area, below headerRow, up to lastRow, ascending) that are
+        // not hidden.  readHidden(row, rows) as for HiddenRows, null when no filter is on (nothing is read); the hidden
+        // rows are read a chunk at a time in sheet order and the reading stops once `want` rows are found, so a long
+        // selection on a filtered sheet costs about as much as the rows it sends.
+        public static List<int> FirstSelectedRows(IList<RowSpan> areas, int headerRow, int lastRow, int want, int chunk,
+            Func<int, int, bool?> readHidden)
+        {
+            var selected = SelectedRows(areas, null, headerRow, lastRow);
+            if (readHidden == null) return selected.Take(Math.Max(0, want)).ToList();
+            var rows = new List<int>();
+            chunk = Math.Max(1, chunk);
+            foreach (var run in RowRuns(selected))
+            {
+                for (int start = 0; start < run.Count && rows.Count < want; start += chunk)
+                {
+                    int first = run.First + start, count = Math.Min(chunk, run.Count - start);
+                    var hidden = HiddenRows(first, count, chunk, readHidden);
+                    for (int r = first; r < first + count && rows.Count < want; r++)
+                        if (!hidden.Contains(r)) rows.Add(r);
+                }
+                if (rows.Count >= want) break;
+            }
+            return rows;
+        }
+
         // Which cells of the sheet to write for the fetched attribute values.  used[0] is the header row and lies on sheet
         // row usedRow.  For each attribute the column whose header has the same canon form is used (the first one), else a
         // new column is appended right of the used values (in attrNames order; one with nothing to write is not added).
