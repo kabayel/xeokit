@@ -3,8 +3,8 @@
 // matches the files of sheet rows.  The page hands its internals in through `ctx` (see installExcelData).
 //
 // Requests: one data request (colorize, fetch, check) at a time.  A new data request replaces the one still running or
-// waiting (its question or attribute dialog closes and the host gets `cancelled { of }`); a running load is never cut,
-// the replaced request only stops applying its result and the new one waits for the load to end.  `show` never cancels a data request: it
+// waiting (its question or attribute dialog closes and the host gets `cancelled { of }`); its running load takes no new
+// files (the ones loading finish), it applies no result and the new request waits for that load to end.  `show` never cancels a data request: it
 // waits on busy() before each of its loads, and a data request waits for the show load in flight (ctx.showIdle).
 // The load box's İptal button ends the data request whose files are loading: no result goes to the host, only
 // `cancelled { of }`; the files already loaded stay.
@@ -23,7 +23,8 @@ const normHex = (c) => {
 };
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-/** ctx = { post, status, tx, toLogin, canon, items, models, loadMany(list) -> { done, total, cancelled }, fileItem(id),
+/** ctx = { post, status, tx, toLogin, canon, items, models, loadMany(list, { isCancelled }) -> { done, total, cancelled },
+ *  fileItem(id),
  *  askLoad(n, bytes), confirmBytes, confirmFiles (the question comes above either),
  *  attributesOf(id), scene, reapplyColors(), setSelection(ids), showSelection(), refreshAfterLoad(), closeQuestion(),
  *  showIdle() -> Promise (the show load in flight), findStub() -> fn | null (test harness), xrayOthersOff(),
@@ -115,7 +116,7 @@ export function installExcelData(ctx) {
       }
       status(tx("{n} dosya yükleniyor...", { n: missing.length }));
       let loaded;
-      try { loaded = await ctx.loadMany(missing.map(ctx.fileItem)); }
+      try { loaded = await ctx.loadMany(missing.map(ctx.fileItem), { isCancelled: isStale }); }   // replaced: no new files
       catch (e) {
         const box = document.getElementById("loadBox");
         if (box) box.hidden = true;

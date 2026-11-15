@@ -2815,10 +2815,10 @@ if (addinMode) {
   excelData = installExcelData({
     post: addinPost, status, tx, toLogin, canon, items, models, fileItem, attributesOf, scene, reapplyColors, setSelection,
     showSelection, confirmBytes: ADDIN_CONFIRM_BYTES, confirmFiles: ADDIN_CONFIRM_FILES, xrayOthersOff: () => { xrayOthers = false; },
-    loadMany: async (list) => {          // ticked in the tree, as show does; -> { done, total, cancelled }
+    loadMany: async (list, opts) => {    // ticked in the tree, as show does; -> { done, total, cancelled }
       for (const it of list) picked.add(it.id);
       refreshChecks();
-      const loaded = await loadMany(list);
+      const loaded = await loadMany(list, opts);   // opts.isCancelled: the request was replaced
       untickUnloaded(list.map((it) => it.id));
       return loaded;
     },
