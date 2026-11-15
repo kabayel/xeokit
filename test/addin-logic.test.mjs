@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { rowsFromRange, findRowIndexes, findRowsByValues, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow, columnWindow,
          makeSelectionGate, objectMatchesRow, matchObjectsToRows, ADDIN_ID, canon,
-         parseNumber, decimalsOf, matchRowsExact, defaultMode, aggregateRows, colorOfObjects, batches, mergeFindAnswers, unmatchedRows } from "../viewer/addin/addin-logic.mjs";
+         parseNumber, decimalsOf, matchRowsExact, defaultMode, aggregateRows, colorOfObjects, batches, mergeFindAnswers, unmatchedRows, needsLoadConfirm } from "../viewer/addin/addin-logic.mjs";
 
 const KEYS = ["Pipeline Reference", "UID", "Name"];
 
@@ -267,4 +267,16 @@ test("unmatchedRows groups missing cells by row, ascending", () => {
   const merged = { files: [], building: false, unmatched: [{ row: 9, attr: "A", value: "1" }, { row: 3, attr: "A", value: "2" }, { row: 9, attr: "B", value: "3" }] };
   assert.deepEqual(unmatchedRows(merged), [{ row: 3, missing: [{ attr: "A", value: "2" }] },
     { row: 9, missing: [{ attr: "A", value: "1" }, { attr: "B", value: "3" }] }]);
+});
+
+test("needsLoadConfirm: more than maxFiles files or more than maxBytes bytes asks first", () => {
+  const limits = { maxFiles: 20, maxBytes: 50 * 1024 * 1024 };
+  assert.equal(needsLoadConfirm(20, 1000, limits), false);              // 20 small files: no question
+  assert.equal(needsLoadConfirm(21, 1000, limits), true);               // the 150-files case of the bug report
+  assert.equal(needsLoadConfirm(150, 0, limits), true);                 // sizes unknown (0) still count by number
+  assert.equal(needsLoadConfirm(1, 50 * 1024 * 1024, limits), false);
+  assert.equal(needsLoadConfirm(1, 50 * 1024 * 1024 + 1, limits), true);
+  assert.equal(needsLoadConfirm(0, 0, limits), false);
+  assert.equal(needsLoadConfirm(500, 0, { maxBytes: 10 }), false);      // no file limit given: bytes only
+  assert.equal(needsLoadConfirm(1, 11, { maxBytes: 10 }), true);
 });
