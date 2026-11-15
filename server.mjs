@@ -608,7 +608,7 @@ const readSaved = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 
 // ---------------------------------------------------------------------------------------- attribute index
 // Which model files contain a given attribute value (db/xkt-index.mjs); kept fresh with every scan of the folder.
 const DEFAULT_KEY_ATTRIBUTES = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage",
-  "UniqueNumbers", "Test Company", "Montage Company"];
+  "UniqueNumbers", "Test Company", "Montage Company", "CWA"];
 const indexFile = path.resolve(args.index || path.join(modelsDir, "attribute-index.json"));
 const keyAttributes = () => { const k = readSaved().keyAttributes; return Array.isArray(k) && k.length ? k : DEFAULT_KEY_ATTRIBUTES; };
 let attrIndex = loadIndex(indexFile);

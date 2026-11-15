@@ -14,7 +14,7 @@ namespace KTechAddons
         public static readonly string[] DefaultKeyAttributes =
         {
             "Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
-            "Test Company", "Montage Company",
+            "Test Company", "Montage Company", "CWA",
         };
 
         // Rows of the sheet to read for a selection (1-based Excel row numbers).

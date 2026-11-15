@@ -5,7 +5,7 @@ import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findS
 
 const SETTINGS_SHEET = "Ayarlar";
 const DEFAULT_KEYS = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
-                      "Test Company", "Montage Company"];
+                      "Test Company", "Montage Company", "CWA"];
 const ROW_LIMIT = 500;   // the server's /api/find limit
 const REVERSE_MAX_ROWS = 50000;   // bigger sheets: no reverse lookup
 const GATE_GRACE_MS = 300;

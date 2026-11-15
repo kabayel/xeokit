@@ -29,6 +29,14 @@ namespace KTechAddons
         public Dictionary<string, string> Keys;      // key attribute -> cell text (non-empty values only)
     }
 
+    // The key columns among the selected columns of the data sheet (the colour criterion).
+    public sealed class ColumnChoice
+    {
+        public List<int> Columns = new List<int>();     // 0-based header indexes of the selected key columns, sheet order
+        public List<string> Keys = new List<string>();  // the key attribute of each, aligned with Columns
+        public List<string> Headers = new List<string>();   // the non-empty header texts of every selected column, sheet order
+    }
+
     // The fill of a block of cells as Excel answers it: Mixed when the cells differ, else Color (BGR) or null for no fill.
     public struct BlockFill
     {
@@ -143,13 +151,14 @@ namespace KTechAddons
         }
 
         // Rows of a used range's values (values[0] is the header, on sheet row usedRow) with at least one key value: the
-        // sheet row and its key cells as RowsFromRange gives them.  A repeat of the header row is skipped.
-        public static List<KeyedRow> KeyedRows(object[][] values, int usedRow, IList<string> keyAttributes)
+        // sheet row and its key cells as RowsFromRange gives them.  A repeat of the header row is skipped.  `columns`
+        // (0-based header indexes, null = all) limits the key columns to those headers, as SelectedKeyColumns gives them.
+        public static List<KeyedRow> KeyedRows(object[][] values, int usedRow, IList<string> keyAttributes, ICollection<int> columns = null)
         {
             var output = new List<KeyedRow>();
             if (values == null || values.Length == 0) return output;
             var header = values[0] ?? new object[0];
-            var cols = Bridge.KeyColumns(header, keyAttributes);
+            var cols = Bridge.KeyColumns(Only(header, columns), keyAttributes);
             if (cols.Count == 0) return output;
             var headerText = header.Select(Bridge.Text).ToArray();
             for (int i = 1; i < values.Length; i++)
@@ -168,6 +177,121 @@ namespace KTechAddons
             }
             return output;
         }
+
+        // The header with only the cells at `columns` kept (null: all of it), so KeyColumns sees only those.
+        static object[] Only(object[] header, ICollection<int> columns)
+        {
+            if (columns == null) return header;
+            var kept = new object[header.Length];
+            foreach (var i in columns) if (i >= 0 && i < header.Length) kept[i] = header[i];
+            return kept;
+        }
+
+        // ---- Seçilenleri renklendir / Tümünü renklendir --------------------------------------------------------------------
+
+        // The key columns among the selected columns: columnAreas are the selection's areas as (first column, columns),
+        // 1-based, every Ctrl area on its own (the columns between two areas are not selected); the header's first cell is
+        // sheet column usedColumn.  Only the selected headers count, so a repeated key column counts when it is the one
+        // selected.  Headers lists every selected non-empty header (for the "not a key column" status).
+        public static ColumnChoice SelectedKeyColumns(object[] header, int usedColumn, IList<RowSpan> columnAreas, IList<string> keyAttributes)
+        {
+            var choice = new ColumnChoice();
+            var h = header ?? new object[0];
+            var selected = new SortedSet<int>();
+            foreach (var a in columnAreas ?? new RowSpan[0])
+            {
+                long from = Math.Max((long)a.First - usedColumn, 0), to = Math.Min((long)a.First + a.Count - 1 - usedColumn, h.Length - 1L);
+                for (long i = from; i <= to; i++) selected.Add((int)i);
+            }
+            foreach (var c in Bridge.KeyColumns(Only(h, selected), keyAttributes))
+            {
+                choice.Columns.Add(c.Index);
+                choice.Keys.Add(c.Key);
+            }
+            foreach (var i in selected)
+            {
+                var text = Bridge.Text(h[i]).Trim();
+                if (text.Length > 0) choice.Headers.Add(text);
+            }
+            return choice;
+        }
+
+        // Status when no selected column is a key column: the selected headers, at most three.
+        public static string NotKeyColumnStatus(IList<string> headers)
+        {
+            var h = headers ?? new string[0];
+            var list = h.Count == 0 ? "(başlık yok)" : string.Join(", ", h.Take(3)) + (h.Count > 3 ? ", …" : "");
+            return "Seçili sütun bir anahtar sütun değil: " + list;
+        }
+
+        // The rows to colour as areas: Seçilenleri the selection's own areas, Tümünü every row below the header up to
+        // lastRow (the selection only names the columns).  SelectedRows then leaves out the header and the hidden rows.
+        public static List<RowSpan> ColorAreas(bool selectedOnly, IList<RowSpan> selection, int headerRow, int lastRow)
+        {
+            if (selectedOnly) return (selection ?? new RowSpan[0]).ToList();
+            var areas = new List<RowSpan>();
+            if (lastRow > headerRow) areas.Add(new RowSpan { First = headerRow + 1, Count = lastRow - headerRow });
+            return areas;
+        }
+
+        // The Color cells to read: the runs of consecutive rows to colour, each cut to its first and last keyed row (a run
+        // without one is dropped), so only the rows sent and the rows between them in the same run are read.
+        public static List<RowSpan> FillRuns(IEnumerable<int> rows, IEnumerable<int> keyedRows)
+        {
+            var keyed = new SortedSet<int>(keyedRows ?? new int[0]);
+            var runs = new List<RowSpan>();
+            foreach (var run in RowRuns(rows ?? new int[0]))
+            {
+                var inside = keyed.GetViewBetween(run.First, run.First + run.Count - 1);
+                if (inside.Count == 0) continue;
+                runs.Add(new RowSpan { First = inside.Min, Count = inside.Max - inside.Min + 1 });
+            }
+            return runs;
+        }
+
+        // The fill of every row of `runs`, each run read as FillsByBlocks reads a column; read(sheet row, rows).
+        public static Dictionary<int, int?> FillsOfRuns(IList<RowSpan> runs, int chunk, Func<int, int, BlockFill> read)
+        {
+            var fills = new Dictionary<int, int?>();
+            foreach (var run in runs ?? new RowSpan[0])
+            {
+                var part = FillsByBlocks(run.Count, chunk, (offset, length) => read(run.First + offset, length));
+                for (int i = 0; i < part.Length; i++) fills[run.First + i] = part[i];
+            }
+            return fills;
+        }
+
+        // The rows sent to the page: each keyed row with the fill (fills by sheet row; missing is no fill) and the text of
+        // its own Color cell (values[0] is the header, on sheet row usedRow; colorColumn indexes the values).
+        public static List<ColorRow> ColorRows(object[][] values, int usedRow, int colorColumn, IList<KeyedRow> keyed,
+            IDictionary<int, int?> fills)
+        {
+            var rows = new List<ColorRow>(keyed.Count);
+            foreach (var k in keyed)
+            {
+                int index = k.Row - usedRow;
+                var line = values != null && index >= 0 && index < values.Length ? values[index] ?? new object[0] : new object[0];
+                var text = colorColumn >= 0 && colorColumn < line.Length ? Bridge.Text(line[colorColumn]).Trim() : "";
+                int? fill;
+                if (fills == null || !fills.TryGetValue(k.Row, out fill)) fill = null;
+                rows.Add(new ColorRow { Row = k.Row, Color = HexFromOle(fill), Text = text, Keys = k.Keys });
+            }
+            return rows;
+        }
+
+        // Status when no row is left to colour.  anyKeyed: some row of the sheet has a value in the criterion keys, but every
+        // such row is hidden by the filter or (Seçilenleri) outside the selection.
+        public static string NoColorRowsStatus(bool selectedOnly, bool anyKeyed, IList<string> keys)
+        {
+            var k = string.Join(", ", keys ?? new string[0]);
+            if (anyKeyed) return (selectedOnly ? "Seçili görünür satırlarda " : "Görünen satırlarda ") + k + " değeri yok";
+            return selectedOnly ? "Seçili satırlarda " + k + " değeri yok" : k + " değeri olan satır yok";
+        }
+
+        // "N satır, M renk gönderildi (ölçüt: key, ...)"
+        public static string ColorizeStatus(int rows, int colors, IList<string> keys) =>
+            rows.ToString(CultureInfo.InvariantCulture) + " satır, " + colors.ToString(CultureInfo.InvariantCulture)
+            + " renk gönderildi (ölçüt: " + string.Join(", ", keys ?? new string[0]) + ")";
 
         // The fill of `count` consecutive cells (offsets 0 .. count-1), read a block at a time: chunks of `chunk` cells, and a
         // chunk that answers Mixed is halved until its parts answer one fill (a single cell that still answers Mixed counts as

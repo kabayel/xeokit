@@ -1,5 +1,6 @@
 // Ribbon tab "Model": show/hide the viewer pane, set the server address, show the add-in version, and the "Model verisi"
-// group (colour from the Color column, uncolour, fetch, unmatched rows, clear the selection, key columns).
+// group (colour the selected or all rows by the selected columns, uncolour, fetch, unmatched rows, clear the selection,
+// key columns).
 using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -22,7 +23,8 @@ namespace KTechAddons
           <button id=""btnAbout"" label=""Sürüm"" size=""large"" imageMso=""Info"" onAction=""OnAbout"" />
         </group>
         <group id=""grpData"" label=""Model verisi"">
-          <button id=""btnColorize"" label=""Renklendir"" size=""large"" imageMso=""FormatPainter"" onAction=""OnColorize"" />
+          <button id=""btnColorizeSel"" label=""Seçilenleri renklendir"" size=""large"" imageMso=""FormatPainter"" onAction=""OnColorizeSelected"" />
+          <button id=""btnColorizeAll"" label=""Tümünü renklendir"" size=""large"" imageMso=""CellFillColorPicker"" onAction=""OnColorizeAll"" />
           <button id=""btnUncolor"" label=""Renkleri kaldır"" size=""large"" imageMso=""ClearFormats"" onAction=""OnUncolor"" />
           <button id=""btnFetch"" label=""Modelden getir"" size=""large"" imageMso=""Refresh"" onAction=""OnFetch"" />
           <button id=""btnCheck"" label=""Eşleşmeyenleri bul"" size=""large"" imageMso=""FindDialog"" onAction=""OnCheck"" />
@@ -41,7 +43,10 @@ namespace KTechAddons
         }
 
         // The data buttons open the pane when needed and run once the page is ready (AddIn.RunOnPage).
-        public void OnColorize(IRibbonControl c) => AddIn.RunOnPage("colorize", link => link.Colorize());
+        // Both colour by the selected columns: the selected visible rows, or every (visible) row of the data sheet.
+        public void OnColorizeSelected(IRibbonControl c) => AddIn.RunOnPage("colorize", link => link.ColorizeSelected());
+
+        public void OnColorizeAll(IRibbonControl c) => AddIn.RunOnPage("colorize", link => link.ColorizeAll());
 
         public void OnUncolor(IRibbonControl c) => AddIn.RunOnPage("colorize", link => link.Uncolor());
 

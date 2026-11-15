@@ -56,8 +56,11 @@ Kurumunuzda bu ayarı BT yönetiyorsa onlara danışın.
 Model verisi
 ------------
 Model sekmesindeki "Model verisi" grubu veri sayfasının tamamıyla çalışır (anahtar sütunlar gerekir):
-- Renklendir: modeli her satırın Color (Renk) hücresinin dolgu rengiyle boyar; görüntüleyicide renk
-  açıklamaları çıkar. Renkleri kaldır modelin kendi renklerini geri getirir.
+- Seçilenleri renklendir / Tümünü renklendir: modeli her satırın Color (Renk) hücresinin dolgu rengiyle
+  boyar; görüntüleyicide renk açıklamaları çıkar. Ölçüt seçili sütundur: örneğin Unique Spool sütununda
+  hücreler seçiliyse satırlar yalnız Unique Spool değerine göre eşleşir. Seçilenleri renklendir yalnız
+  seçili satırları, Tümünü renklendir sayfanın bütün satırlarını boyar; süzülmüş sayfada yalnız görünen
+  satırlar kullanılır. Renkleri kaldır modelin kendi renklerini geri getirir.
 - Modelden getir: seçili satırlara eşleşen bileşenlerin özniteliklerini sayfaya yazar (Toplam ya da
   Liste). Yazmadan önce kaç hücrenin değişeceğini sorar. DİKKAT: yazılanlar Ctrl+Z ile geri alınamaz;
   formüllü hücrelere yazılmaz.
