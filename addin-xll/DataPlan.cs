@@ -279,7 +279,7 @@ namespace KTechAddons
 
         // The sent-row limit of Seçilenleri / Tümünü renklendir and Modelden getir: null when `rows` rows may go to the page,
         // else the status.  `selection`: the rows come from the selection (Seçilenleri, Modelden getir), else from the whole
-        // sheet (Tümünü), which a filter narrows.
+        // sheet (Tümünü), which hidden rows narrow.
         public static string SentRowsLimit(int rows, int max, bool selection)
         {
             if (rows <= max) return null;
@@ -380,7 +380,7 @@ namespace KTechAddons
         }
 
         // Status when no row is left to colour.  anyKeyed: some row that may be coloured (Seçilenleri: a selected row, Tümünü:
-        // a row of the sheet) has a value in the criterion keys, but every such row is hidden by the filter.
+        // a row of the sheet) has a value in the criterion keys, but every such row is hidden.
         public static string NoColorRowsStatus(bool selectedOnly, bool anyKeyed, IList<string> keys)
         {
             var k = string.Join(", ", keys ?? new string[0]);
@@ -518,9 +518,9 @@ namespace KTechAddons
         }
 
         // The first `want` selected rows (SelectedRows: every area, below headerRow, up to lastRow, ascending) that are
-        // not hidden.  readHidden(row, rows) as for HiddenRows, null when no filter is on (nothing is read); the hidden
-        // rows are read a chunk at a time in sheet order and the reading stops once `want` rows are found, so a long
-        // selection on a filtered sheet costs about as much as the rows it sends.
+        // not hidden (by a filter or by hand).  readHidden(row, rows) as for HiddenRows, null to leave nothing out (nothing
+        // is read); the hidden rows are read a chunk at a time in sheet order and the reading stops once `want` rows are
+        // found, so a long selection costs about as much as the rows it sends.
         public static List<int> FirstSelectedRows(IList<RowSpan> areas, int headerRow, int lastRow, int want, int chunk,
             Func<int, int, bool?> readHidden)
         {
@@ -649,11 +649,23 @@ namespace KTechAddons
 
         // Sheet rows of `count` rows from `first` that are hidden, read a block at a time like FillsByBlocks: read(row, rows)
         // answers true (all hidden), false (none) or null (mixed); a mixed block is halved, a single row answering null is
-        // visible.
+        // visible.  The whole span is read once first: a sheet without hidden rows (the usual case, also a 162 000-row
+        // one) then costs a single read, and only a mixed span is read chunk by chunk.
         public static HashSet<int> HiddenRows(int first, int count, int chunk, Func<int, int, bool?> read)
         {
             var hidden = new HashSet<int>();
+            if (count <= 0) return hidden;
             chunk = Math.Max(1, chunk);
+            if (count > chunk)
+            {
+                var whole = read(first, count);
+                if (whole == false) return hidden;
+                if (whole == true)
+                {
+                    for (int i = 0; i < count; i++) hidden.Add(first + i);
+                    return hidden;
+                }
+            }
             for (int start = 0; start < count; start += chunk) Hidden(hidden, first + start, Math.Min(chunk, count - start), read);
             return hidden;
         }

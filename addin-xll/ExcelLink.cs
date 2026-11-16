@@ -164,8 +164,8 @@ namespace KTechAddons
 
         // ---- "Model verisi" requests (ribbon) ---------------------------------------------------------------------------
 
-        // Seçilenleri renklendir: the selected visible rows; Tümünü renklendir: every row of the data sheet (only the visible
-        // ones on a filtered sheet).  Either way the selected columns are the criterion: each row goes to the page with only
+        // Seçilenleri renklendir: the selected visible rows; Tümünü renklendir: every visible row of the data sheet (rows
+        // hidden by a filter or by hand are left out).  Either way the selected columns are the criterion: each row goes to the page with only
         // the key cells of the selected key columns, and with the fill colour of its own Color cell as the user sees it
         // (conditional formatting counts, no fill is white; the Color column need not be selected).  Never throws.
         public void ColorizeSelected() => Colorize(true);
@@ -243,15 +243,16 @@ namespace KTechAddons
                 bool anyKeyed = keyed.Count > 0;
                 if (anyKeyed)
                 {
-                    // The rows to colour, without the rows a filter hides; hidden rows are read only on a filtered sheet and
-                    // only between the first and the last keyed row.
+                    // The rows to colour, without hidden rows (by a filter or by hand); hidden rows are read only between
+                    // the first and the last keyed row, in one read when none of them is hidden.
                     int from = keyed[0].Row - 1, to = keyed[keyed.Count - 1].Row;
-                    bool filtered = Filtered(sheet);
-                    var hidden = filtered ? HiddenRowsIn(sheet, areas, from, to) : new HashSet<int>();
+                    var hiddenWatch = Stopwatch.StartNew();
+                    var hidden = HiddenRowsIn(sheet, areas, from, to);
                     var chosen = DataPlan.SelectedRows(areas, hidden, from, to);
                     var wanted = new HashSet<int>(chosen);
                     keyed = keyed.Where(k => wanted.Contains(k.Row)).ToList();
-                    Log.Write(what + ": " + chosen.Count + " rows chosen" + (filtered ? ", " + hidden.Count + " hidden left out" : ""));
+                    Log.Write(what + ": " + chosen.Count + " rows chosen, " + hidden.Count + " hidden left out, "
+                        + hiddenWatch.ElapsedMilliseconds + " ms");
 
                     // At most ReverseMaxRows rows go to the page: the rows that will be sent count, not the sheet.
                     var tooMany = DataPlan.SentRowsLimit(keyed.Count, ReverseMaxRows, selectedOnly);
@@ -445,7 +446,8 @@ namespace KTechAddons
         }
 
         // The selected rows of the data sheet go to the viewer as "show": every area, only the selected columns as keys,
-        // no rows hidden by a filter, at most RowLimit; a whole-column selection is not sent.  True when a "show" was posted.
+        // no hidden rows (by a filter or by hand), at most RowLimit; a whole-column selection is not sent.  True when a
+        // "show" was posted.
         bool Send(Excel.Worksheet sh, Excel.Range target)
         {
             if (selecting)
@@ -505,9 +507,8 @@ namespace KTechAddons
                 Log.Write("show skipped: no key column");
                 return false;
             }
-            // Rows hidden by a filter are not sent (rows hidden by hand still are, as in Modelden getir); at most RowLimit.
-            Func<int, int, bool?> readHidden = null;
-            if (Filtered(sh)) readHidden = (row, n) => RowsHidden(sh, row, n);
+            // Hidden rows (by a filter or by hand) are not sent, as in Modelden getir and the colouring; at most RowLimit.
+            Func<int, int, bool?> readHidden = (row, n) => RowsHidden(sh, row, n);
             var chosen = DataPlan.FirstSelectedRows(rowAreas, usedRow, lastRow, RowLimit + 1, HiddenChunk, readHidden);
             bool capped = chosen.Count > RowLimit;
             if (capped) chosen.RemoveAt(chosen.Count - 1);
@@ -530,7 +531,7 @@ namespace KTechAddons
             var json = serializer.Serialize(new Dictionary<string, object> { { "type", "show" }, { "rows", found } });
             lastShow = json;
             pane.PostShow(json);
-            Log.Write("show " + found.Count + " rows (" + rowAreas.Count + " areas" + (readHidden != null ? ", filtered" : "") + ")");
+            Log.Write("show " + found.Count + " rows (" + rowAreas.Count + " areas)");
             if (capped)
             {
                 pane.ShowStatus("İlk " + RowLimit + " satır gösteriliyor.");

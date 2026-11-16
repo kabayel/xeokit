@@ -1,12 +1,14 @@
 // Office glue of the task pane: reads the "Ayarlar" sheet, loads the viewer in the iframe, forwards the selected
 // sheet rows to it.  The decisions live in addin-logic.mjs.
-import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findSettingRow, selectionWindow, columnWindow, findRowIndexes, findRowsByValues,
+import { rowsFromRange, hasKeyColumn, readServerSetting, readSheetSetting, findSettingRow, selectionPlan, firstVisibleRows, rowRuns, findRowIndexes, findRowsByValues,
          makeSelectionGate } from "./addin-logic.mjs";
 
 const SETTINGS_SHEET = "Ayarlar";
 const DEFAULT_KEYS = ["Pipeline Reference", "Unique Spool", "SpoolNumber", "ISOKEY-Unique", "ISOKEY-SPL", "TestPackage", "UniqueNumbers",
                       "Test Company", "Montage Company", "CWA"];
 const ROW_LIMIT = 500;   // the server's /api/find limit
+const HIDDEN_CHUNK = 256;   // rows asked for rowHidden in one round trip when a selected run has hidden rows
+const WHOLE_COLUMN = "Sütun seçimi modelde gösterilmez.";
 const REVERSE_MAX_ROWS = 50000;   // bigger sheets: no reverse lookup
 const GATE_GRACE_MS = 300;
 const KEYS_TTL = 10 * 60 * 1000;
@@ -92,8 +94,9 @@ async function dataSheetOf(ctx) {
   return { sheet: ctx.workbook.worksheets.getActiveWorksheet(), named: false };
 }
 
-// Current selection -> viewer.  Rows are read from the used range's columns, so every row lines up with its header.
-// True when rows were sent.
+// Current selection -> viewer, as the XLL add-in does: every area (Ctrl) counts; only the selected columns are read, as
+// keys, and the header above them; only the selected rows, without hidden rows (by a filter or by hand), at most
+// ROW_LIMIT; a whole column (or the whole sheet) is not sent.  True when rows were sent.
 async function onSelection() {
   if (!serverUrl || gate.active) return false;
   const seq = ++selectionSeq;
@@ -106,26 +109,42 @@ async function onSelection() {
       if (active.name.toLowerCase() === SETTINGS_SHEET.toLowerCase()) return { settings: true };    // the user may be editing Ayarlar: read it again
       const { sheet, named } = await dataSheetOf(ctx);
       if (named && sheet.name !== active.name) return { ignored: true };  // a "Sayfa" is set: other sheets are not data
-      const sel = ctx.workbook.getSelectedRange();
+      const areas = selectedAreas(ctx);
       const used = active.getUsedRangeOrNullObject();
-      sel.load("rowIndex,rowCount,columnIndex,columnCount");
       used.load("rowIndex,columnIndex,rowCount,columnCount");
       await ctx.sync();
       if (used.isNullObject) return null;
-      const win = selectionWindow(sel, used, used.rowIndex, ROW_LIMIT);
-      if (!win) return null;
-      const cols = columnWindow(sel, used);        // only the selected columns are keys (a whole row keeps them all)
-      if (!cols) return null;
+      const plan = selectionPlan(areas(), used);
+      if (!plan) return null;
+      if (plan.wholeColumn) return { wholeColumn: true };
+      const cols = plan.columns;
+      const readHidden = async (spans) => {      // rowHidden: true (all hidden), false (none), null (mixed)
+        const parts = spans.map((s) => {
+          const r = active.getRangeByIndexes(s.rowIndex, cols.columnIndex, s.rowCount, 1);
+          r.load("rowHidden");
+          return r;
+        });
+        await ctx.sync();
+        return parts.map((r) => r.rowHidden);
+      };
+      const rows = await firstVisibleRows(plan.runs, ROW_LIMIT + 1, HIDDEN_CHUNK, readHidden);
+      const capped = rows.length > ROW_LIMIT;
+      if (capped) rows.length = ROW_LIMIT;
+      if (!rows.length) return null;
       const head = active.getRangeByIndexes(used.rowIndex, cols.columnIndex, 1, cols.columnCount);
-      const body = active.getRangeByIndexes(win.rowIndex, cols.columnIndex, win.rowCount, cols.columnCount);
       head.load("values");
-      body.load("values");
+      const blocks = rowRuns(rows).map((run) => {  // one block read per run of consecutive rows
+        const r = active.getRangeByIndexes(run.rowIndex, cols.columnIndex, run.rowCount, cols.columnCount);
+        r.load("values");
+        return r;
+      });
       await ctx.sync();
-      return { header: head.values[0], rows: body.values, capped: win.capped };
+      return { header: head.values[0], rows: blocks.flatMap((b) => b.values), capped };
     });
     if (seq !== selectionSeq || gate.active) return false;
     if (data?.settings) { await readSettings(); return false; }        // silent
     if (data?.ignored) return false;
+    if (data?.wholeColumn) { setStatus(WHOLE_COLUMN); return false; }
     if (!data) { setStatus(""); return false; }
     if (!hasKeyColumn(data.header, keyAttributes)) {
       setStatus("Başlıklar anahtar listesiyle eşleşmiyor: " + keyAttributes.join(", "));
@@ -138,6 +157,19 @@ async function onSelection() {
     sendRows();
     return true;
   } catch (e) { if (seq === selectionSeq) setStatus("Excel okunamadı: " + (e.message || e)); return false; }
+}
+
+// The areas of the Excel selection, loaded with the next ctx.sync(): call the returned function after it.  Every Ctrl
+// area with ExcelApi 1.9 (getSelectedRanges); older Excel has only getSelectedRange, which is one area.
+function selectedAreas(ctx) {
+  if (Office.context.requirements.isSetSupported("ExcelApi", "1.9")) {
+    const ranges = ctx.workbook.getSelectedRanges();
+    ranges.areas.load("items/rowIndex,items/rowCount,items/columnIndex,items/columnCount");
+    return () => ranges.areas.items;
+  }
+  const sel = ctx.workbook.getSelectedRange();
+  sel.load("rowIndex,rowCount,columnIndex,columnCount");
+  return () => [sel];
 }
 
 const columnName = (n) => { let s = ""; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };

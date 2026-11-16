@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { rowsFromRange, findRowIndexes, findRowsByValues, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionWindow, columnWindow,
+import { rowsFromRange, findRowIndexes, findRowsByValues, readServerSetting, readSheetSetting, findSettingRow, hasKeyColumn, selectionPlan, firstVisibleRows, rowRuns, columnWindow,
          makeSelectionGate, objectMatchesRow, matchObjectsToRows, ADDIN_ID, canon,
          parseNumber, decimalsOf, matchRowsExact, defaultMode, aggregateRows, colorOfObjects, batches, mergeFindAnswers, unmatchedRows, needsLoadConfirm } from "../viewer/addin/addin-logic.mjs";
 
@@ -63,13 +63,76 @@ test("columnWindow: clips the selected columns to the used range", () => {
   assert.equal(columnWindow({ columnIndex: 9, columnCount: 2 }, used), null);                                       // outside
 });
 
-test("selectionWindow: clips to the used range, skips the header, caps the count", () => {
-  const used = { rowIndex: 2, rowCount: 10 };   // rows 2..11, header is row 2
-  assert.deepEqual(selectionWindow({ rowIndex: 5, rowCount: 2 }, used, 2, 500), { rowIndex: 5, rowCount: 2, capped: false });
-  assert.deepEqual(selectionWindow({ rowIndex: 0, rowCount: 1048576 }, used, 2, 4), { rowIndex: 3, rowCount: 4, capped: true });
-  assert.deepEqual(selectionWindow({ rowIndex: 10, rowCount: 100 }, used, 2, 500), { rowIndex: 10, rowCount: 2, capped: false });
-  assert.equal(selectionWindow({ rowIndex: 2, rowCount: 1 }, used, 2, 500), null);     // only the header
-  assert.equal(selectionWindow({ rowIndex: 20, rowCount: 3 }, used, 2, 500), null);    // outside
+test("selectionPlan: every area, only the selected columns, rows below the header inside the used range", () => {
+  const used = { rowIndex: 2, rowCount: 10, columnIndex: 2, columnCount: 5 };   // rows 2..11 (header 2), C..G
+  const a = (rowIndex, rowCount, columnIndex, columnCount) => ({ rowIndex, rowCount, columnIndex, columnCount });
+  assert.deepEqual(selectionPlan([a(5, 2, 3, 1)], used),
+    { columns: { columnIndex: 3, columnCount: 1 }, runs: [{ rowIndex: 5, rowCount: 2 }] });
+  // Ctrl areas: D6:D7 and F9:F20 -> columns D..F (hull), runs 6..7 and 9..11 (cut at the last used row)
+  assert.deepEqual(selectionPlan([a(9, 12, 5, 1), a(5, 2, 3, 1)], used),
+    { columns: { columnIndex: 3, columnCount: 3 }, runs: [{ rowIndex: 5, rowCount: 2 }, { rowIndex: 9, rowCount: 3 }] });
+  // overlapping and touching areas merge into one run
+  assert.deepEqual(selectionPlan([a(4, 3, 2, 1), a(6, 2, 2, 1), a(8, 1, 2, 1)], used).runs, [{ rowIndex: 4, rowCount: 5 }]);
+  // a whole row keeps every used column
+  assert.deepEqual(selectionPlan([a(4, 1, 0, 16384)], used).columns, { columnIndex: 2, columnCount: 5 });
+  assert.equal(selectionPlan([a(2, 1, 2, 5)], used), null);       // only the header
+  assert.equal(selectionPlan([a(20, 3, 2, 1)], used), null);      // below the used range
+  assert.equal(selectionPlan([a(4, 1, 9, 2)], used), null);       // right of the used range
+  assert.equal(selectionPlan([], used), null);
+});
+
+test("selectionPlan: a whole column (or the whole sheet) in any area is not sent", () => {
+  const used = { rowIndex: 0, rowCount: 162168, columnIndex: 0, columnCount: 30 };
+  assert.deepEqual(selectionPlan([{ rowIndex: 0, rowCount: 1048576, columnIndex: 3, columnCount: 1 }], used), { wholeColumn: true });
+  assert.deepEqual(selectionPlan([{ rowIndex: 4, rowCount: 2, columnIndex: 1, columnCount: 1 },
+    { rowIndex: 0, rowCount: 1048576, columnIndex: 0, columnCount: 16384 }], used), { wholeColumn: true });
+  // a long selection that is not a whole column is fine
+  assert.deepEqual(selectionPlan([{ rowIndex: 1, rowCount: 200000, columnIndex: 3, columnCount: 1 }], used).runs, [{ rowIndex: 1, rowCount: 162167 }]);
+});
+
+// readHidden over a set of hidden rows: true (all hidden), false (none), null (mixed), and the spans of every call.
+function hiddenReader(hidden) {
+  const calls = [];
+  const read = async (spans) => {
+    calls.push(spans);
+    return spans.map(({ rowIndex, rowCount }) => {
+      let n = 0;
+      for (let r = rowIndex; r < rowIndex + rowCount; r++) if (hidden.has(r)) n++;
+      return n === 0 ? false : n === rowCount ? true : null;
+    });
+  };
+  return { read, calls };
+}
+
+test("firstVisibleRows: hidden rows (by a filter or by hand) are left out, at most want, ascending", async () => {
+  const { read } = hiddenReader(new Set([6, 10, 11]));
+  assert.deepEqual(await firstVisibleRows([{ rowIndex: 5, rowCount: 3 }, { rowIndex: 9, rowCount: 4 }], 501, 256, read), [5, 7, 9, 12]);
+  assert.deepEqual(await firstVisibleRows([{ rowIndex: 5, rowCount: 3 }, { rowIndex: 9, rowCount: 4 }], 2, 256, read), [5, 7]);
+  assert.deepEqual(await firstVisibleRows([{ rowIndex: 10, rowCount: 2 }], 501, 256, read), []);     // all hidden
+  assert.deepEqual(await firstVisibleRows([], 501, 256, read), []);
+});
+
+test("firstVisibleRows: one read when nothing is hidden, few reads on a long mixed run", async () => {
+  const none = hiddenReader(new Set());
+  const rows = await firstVisibleRows([{ rowIndex: 1, rowCount: 162167 }], 501, 256, none.read);
+  assert.equal(rows.length, 501);
+  assert.equal(rows[0], 1);
+  assert.equal(rows[500], 501);
+  assert.equal(none.calls.length, 1);
+  const even = new Set();
+  for (let r = 0; r < 200000; r += 2) even.add(r);
+  const mixed = hiddenReader(even);
+  const odd = await firstVisibleRows([{ rowIndex: 1, rowCount: 150000 }], 501, 256, mixed.read);
+  assert.equal(odd.length, 501);
+  assert.ok(odd.every((r) => r % 2 === 1));
+  assert.equal(odd[500], 1001);
+  assert.ok(mixed.calls.length <= 6, "calls: " + mixed.calls.length);           // whole run, then 256-row chunks until 501 rows
+  assert.ok(mixed.calls.every((spans) => spans.length <= 256));
+});
+
+test("rowRuns: consecutive rows in one block", () => {
+  assert.deepEqual(rowRuns([3, 4, 5, 9, 11, 12]), [{ rowIndex: 3, rowCount: 3 }, { rowIndex: 9, rowCount: 1 }, { rowIndex: 11, rowCount: 2 }]);
+  assert.deepEqual(rowRuns([]), []);
 });
 
 test("makeSelectionGate is a nesting counter", () => {

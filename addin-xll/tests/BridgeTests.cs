@@ -384,7 +384,13 @@ namespace KTechAddons.Tests
             Check("HiddenRows: far fewer reads than rows (" + reads + ")", reads < 60);
             reads = 0;
             var none = DataPlan.HiddenRows(1000, 600, 256, (row, rows) => { reads++; return false; });
-            Check("HiddenRows: all visible, one read per chunk", none.Count == 0 && reads == 3);
+            Check("HiddenRows: all visible, one read of the whole span", none.Count == 0 && reads == 1);
+            reads = 0;
+            var big = DataPlan.HiddenRows(2, 162167, 256, (row, rows) => { reads++; return false; });
+            Check("HiddenRows: a 162 000-row sheet without hidden rows costs one read", big.Count == 0 && reads == 1);
+            reads = 0;
+            var all = DataPlan.HiddenRows(10, 600, 256, (row, rows) => { reads++; return true; });
+            Check("HiddenRows: all hidden, one read", all.Count == 600 && all.Contains(10) && all.Contains(609) && reads == 1);
             var stubborn = DataPlan.HiddenRows(1, 3, 256, (row, rows) => null);
             Check("HiddenRows: a single row answering null is visible", stubborn.Count == 0);
             Check("HiddenRows: nothing", DataPlan.HiddenRows(5, 0, 256, (row, rows) => true).Count == 0);

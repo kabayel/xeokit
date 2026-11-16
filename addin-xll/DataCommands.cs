@@ -44,7 +44,7 @@ namespace KTechAddons
 
         // ---- E2: Modelden getir -----------------------------------------------------------------------------------------
 
-        // The selected rows of the data sheet (visible ones only on a filtered sheet) with key values go to the page.
+        // The selected visible rows of the data sheet (hidden by a filter or by hand: left out) with key values go to the page.
         // Never throws.
         public void Fetch()
         {
@@ -83,7 +83,7 @@ namespace KTechAddons
                     var area = item as Excel.Range;
                     if (area != null) areas.Add(new RowSpan { First = area.Row, Count = area.Rows.Count });
                 }
-                var hidden = Filtered(sheet) ? HiddenRowsIn(sheet, areas, usedRow, lastRow) : new HashSet<int>();
+                var hidden = HiddenRowsIn(sheet, areas, usedRow, lastRow);
                 var selectedRows = DataPlan.SelectedRows(areas, hidden, usedRow, lastRow);
                 var selected = new HashSet<int>(selectedRows);
                 var keyColumns = Bridge.KeyColumns(header, keys).Select(c => c.Index).ToList();
@@ -306,27 +306,9 @@ namespace KTechAddons
 
         static long StateKey(int column, int row) => ((long)column << 32) | (uint)row;
 
-        // A sheet filter (or a table's) is on: then hidden rows are not selected rows.  Rows hidden by hand still count.
-        static bool Filtered(Excel.Worksheet sheet)
-        {
-            if (sheet.FilterMode) return true;
-            try
-            {
-                foreach (object item in sheet.ListObjects)
-                {
-                    var table = item as Excel.ListObject;
-                    var filter = table == null ? null : table.AutoFilter;
-                    if (filter != null && filter.FilterMode) return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Write("table filter check failed " + ex.Message);
-            }
-            return false;
-        }
-
-        // Hidden rows inside the areas, cut to the data rows (below the header, up to the last used row).
+        // Hidden rows inside the areas, cut to the data rows (below the header, up to the last used row).  A row hidden by a
+        // filter and a row hidden by hand are alike: neither is fetched, coloured or shown.  One read per area when no row
+        // in it is hidden (DataPlan.HiddenRows).
         static HashSet<int> HiddenRowsIn(Excel.Worksheet sheet, IList<RowSpan> areas, int headerRow, int lastRow)
         {
             var hidden = new HashSet<int>();

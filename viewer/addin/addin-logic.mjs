@@ -121,14 +121,71 @@ export const readServerSetting = (settingsRows) => settingValue(settingsRows, "S
 // Rows of the "Ayarlar" sheet -> the data sheet name (B of the row whose A is "Sayfa"), or null when empty or missing.
 export const readSheetSetting = (settingsRows) => settingValue(settingsRows, "Sayfa");
 
-// Which sheet rows to read for a selection: the selected rows that lie inside the used range, below the header row,
-// at most `limit` of them.  sel/used: { rowIndex, rowCount } (absolute, 0-based).  null when nothing is left.
-export function selectionWindow(sel, used, headerRow, limit) {
-  const start = Math.max(sel.rowIndex, used.rowIndex, headerRow + 1);
-  const end = Math.min(sel.rowIndex + sel.rowCount, used.rowIndex + used.rowCount);   // exclusive
-  if (end <= start) return null;
-  const count = Math.min(end - start, limit);
-  return { rowIndex: start, rowCount: count, capped: end - start > limit };
+// Rows of a sheet (Excel's grid): an area this tall is a whole column (or the whole sheet).
+export const SHEET_ROWS = 1048576;
+
+// What to read for a selection sent to the viewer.  areas / used: { rowIndex, rowCount, columnIndex, columnCount }
+// (absolute, 0-based); the first used row is the header.  Every area counts.  A whole column (or the whole sheet) in any
+// area would send the first rows of the sheet and load their models, so it is not sent: { wholeColumn: true }.  Else
+// { columns, runs }: columns = the selected columns (the hull of the areas) inside the used range, so only the headers
+// the user selected are keys (a whole row keeps them all); runs = the selected rows below the header inside the used
+// range, merged and ascending.  null when nothing is left.
+export function selectionPlan(areas, used, sheetRows = SHEET_ROWS) {
+  if (!areas?.length) return null;
+  if (areas.some((a) => a.rowCount >= sheetRows)) return { wholeColumn: true };
+  const first = Math.min(...areas.map((a) => a.columnIndex));
+  const end = Math.max(...areas.map((a) => a.columnIndex + a.columnCount));
+  const columns = columnWindow({ columnIndex: first, columnCount: end - first }, used);
+  if (!columns) return null;
+  const top = used.rowIndex + 1, bottom = used.rowIndex + used.rowCount;   // data rows: top .. bottom - 1
+  const spans = areas
+    .map((a) => ({ from: Math.max(a.rowIndex, top), to: Math.min(a.rowIndex + a.rowCount, bottom) }))
+    .filter((s) => s.to > s.from)
+    .sort((x, y) => x.from - y.from);
+  const runs = [];
+  for (const s of spans) {
+    const open = runs[runs.length - 1];
+    if (open && s.from <= open.rowIndex + open.rowCount) open.rowCount = Math.max(open.rowCount, s.to - open.rowIndex);
+    else runs.push({ rowIndex: s.from, rowCount: s.to - s.from });
+  }
+  return runs.length ? { columns, runs } : null;
+}
+
+// The first `want` rows of `runs` (from selectionPlan) that are not hidden, by a filter or by hand; ascending.
+// readHidden(spans) answers, for each { rowIndex, rowCount } span, true (every row hidden), false (none) or null (mixed),
+// all in one Excel round trip.  Every run is asked once first, so a sheet without hidden rows costs one round trip; a
+// mixed run is then asked row by row, `chunk` rows per round trip, and the asking stops once `want` rows are found.
+// A single row answering null counts as visible.
+export async function firstVisibleRows(runs, want, chunk, readHidden) {
+  const rows = [];
+  if (!runs?.length || want <= 0) return rows;
+  const whole = await readHidden(runs);
+  for (let i = 0; i < runs.length && rows.length < want; i++) {
+    const { rowIndex, rowCount } = runs[i];
+    if (whole[i] === true) continue;
+    if (whole[i] === false || rowCount === 1) {
+      for (let r = rowIndex; r < rowIndex + rowCount && rows.length < want; r++) rows.push(r);
+      continue;
+    }
+    for (let start = rowIndex; start < rowIndex + rowCount && rows.length < want; start += chunk) {
+      const count = Math.min(chunk, rowIndex + rowCount - start);
+      const single = Array.from({ length: count }, (_, k) => ({ rowIndex: start + k, rowCount: 1 }));
+      const states = await readHidden(single);
+      for (let k = 0; k < count && rows.length < want; k++) if (states[k] !== true) rows.push(start + k);
+    }
+  }
+  return rows;
+}
+
+// Ascending row indexes -> runs of consecutive rows { rowIndex, rowCount }, one Excel block read each.
+export function rowRuns(rows) {
+  const runs = [];
+  for (const r of rows) {
+    const open = runs[runs.length - 1];
+    if (open && open.rowIndex + open.rowCount === r) open.rowCount++;
+    else runs.push({ rowIndex: r, rowCount: 1 });
+  }
+  return runs;
 }
 
 // Which columns of the used range to read for a selection: the selected columns that lie inside the used range, so only
