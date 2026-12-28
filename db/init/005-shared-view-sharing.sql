@@ -23,8 +23,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'shared_views' AND column_name = 'file_count') THEN
         ALTER TABLE shared_views ADD COLUMN file_count int NOT NULL DEFAULT 0;
-        -- old rows: count the files once (the list reads this column instead of parsing every view's JSON)
-        UPDATE shared_views SET file_count = coalesce(CASE WHEN json_typeof(view -> 'files') = 'array' THEN json_array_length(view -> 'files') END, 0);
+        -- old rows: count the files once (the list reads this column instead of parsing every view's JSON).
+        -- view::json: some databases hold the column as jsonb, where json_typeof / json_array_length do not exist.
+        UPDATE shared_views SET file_count = coalesce(CASE WHEN json_typeof(view::json -> 'files') = 'array' THEN json_array_length(view::json -> 'files') END, 0);
     END IF;
 END $$;
 
