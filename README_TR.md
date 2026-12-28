@@ -1,5 +1,7 @@
 # XKT Model Görüntüleyici
 
+**Türkçe** | [English](README_EN.md) | [Русский](README_RU.md)
+
 xeokit `.xkt` modellerini tarayıcıda gösteren bir **web görüntüleyici ve sunucusu**, ve bu görüntüleyiciyi Excel'in yanında açıp Excel satırlarıyla 3B modeli iki yönlü eşleştiren bir **Excel eklentisi** (K-Tech_addons).
 
 - **Sunucu** (`server.mjs`): Node.js ile yazılmış, tek dosyalık bir HTTP sunucusu. Bir klasör ağacındaki `.xkt` dosyalarını, görüntüleyici sayfasını ve Excel eklentisinin dosyalarını verir. PostgreSQL bağlıyken kullanıcı girişi, yönetim sayfası ve görünüm paylaşımı da açılır.
