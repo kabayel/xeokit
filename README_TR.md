@@ -44,6 +44,7 @@ Sürüm: **1.2.4** (sunucu ve eklenti aynı sürüm numarasını taşır).
 - [Testler](#testler)
 - [Sürüm çıkarma](#sürüm-çıkarma)
 - [Ayrıntılı belgeler](#ayrıntılı-belgeler)
+- [Lisans](#lisans)
 
 ---
 
@@ -530,3 +531,11 @@ Sunucu ve eklenti aynı sürüm numarasını taşır.
 - [`docs/excel-eklentisi.md`](docs/excel-eklentisi.md): Excel eklentisinin bütün kuralları, iletileri, güncelleme ayrıntıları ve sorun giderme.
 - [`addin-xll/OKUBENI.txt`](addin-xll/OKUBENI.txt): eklenti paketiyle kullanıcıya giden kısa kurulum notu.
 - `docs/superpowers/`: özelliklerin tasarım belgeleri ve uygulama planları.
+
+## Lisans
+
+Bu uygulama (sunucu, görüntüleyici ve Excel eklentisi) **GNU Affero General Public License v3.0** (AGPL-3.0) ile lisanslanmıştır; metni [LICENSE](LICENSE) dosyasındadır.
+
+- Görüntüleyici, AGPL-3.0 lisanslı [xeokit SDK](https://github.com/xeokit/xeokit-sdk)'yı (© Creoox AG) kullanır ve `viewer/lib/xeokit/` altında taşır. Kapalı kaynak kullanım için xeokit'in [ticari lisansı](https://xeokit.io/#pricing) gerekir.
+- AGPL-3.0'a göre bu uygulamayı değiştirip bir ağ hizmeti olarak sunan kişi, kullanıcılarına değiştirilmiş kaynak kodu da sunmalıdır. Bu sürümün kaynak kodu: https://github.com/kabayel/xeokit-sdk/tree/k-tech-viewer
+- npm paketleri (`pg`, `nodemailer`), Excel-DNA ve Microsoft WebView2 kendi lisanslarıyla gelir.

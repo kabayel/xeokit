@@ -46,6 +46,7 @@ Version: **1.2.4** (the server and the add-in share the same version number).
 - [Tests](#tests)
 - [Making a release](#making-a-release)
 - [Detailed documents](#detailed-documents)
+- [License](#license)
 
 ---
 
@@ -534,3 +535,11 @@ The detailed documents are in Turkish.
 - [`docs/excel-eklentisi.md`](docs/excel-eklentisi.md): every rule and message of the Excel add-in, update details and troubleshooting.
 - [`addin-xll/OKUBENI.txt`](addin-xll/OKUBENI.txt): the short installation note that goes to users with the add-in package.
 - `docs/superpowers/`: design documents and implementation plans of the features.
+
+## License
+
+This application (the server, the viewer and the Excel add-in) is licensed under the **GNU Affero General Public License v3.0** (AGPL-3.0); the text is in the [LICENSE](LICENSE) file.
+
+- The viewer uses the AGPL-3.0 licensed [xeokit SDK](https://github.com/xeokit/xeokit-sdk) (© Creoox AG) and carries it under `viewer/lib/xeokit/`. Closed-source use requires a [commercial xeokit license](https://xeokit.io/#pricing).
+- Under AGPL-3.0, anyone who modifies this application and offers it as a network service must also offer the modified source code to its users. The source code of this version: https://github.com/kabayel/xeokit-sdk/tree/k-tech-viewer
+- The npm packages (`pg`, `nodemailer`), Excel-DNA and Microsoft WebView2 come under their own licenses.
