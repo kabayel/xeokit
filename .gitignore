@@ -15,3 +15,5 @@ addin-xll/obj/
 addin-xll/tests/bin/
 addin-xll/tests/obj/
 addin-xll/dist/
+# design notes and guides: kept locally, not in the repository
+docs/

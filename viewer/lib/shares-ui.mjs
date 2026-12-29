@@ -1,4 +1,4 @@
-// The shared views of the viewer (database mode): spec docs/superpowers/specs/2026-11-16-shared-views-design.md.
+// The shared views of the viewer (database mode).
 //   openSave()       "Paylaş": the save dialog (#shareDlg): name, a note of at least NOTE_MIN characters, the sharing
 //                    ("Bağlantıya sahip herkes" / "Kullanıcılarla paylaş" with a user picker), a thumbnail taken when the
 //                    dialog opens; "Kaydet" (POST api/share) is refused until the rules hold, then the link row shows.

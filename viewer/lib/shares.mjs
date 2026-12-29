@@ -1,5 +1,5 @@
-// Pure helpers of the shared views ("Görünümü kaydet / paylaş", "Paylaşımlar"): spec
-// docs/superpowers/specs/2026-11-16-shared-views-design.md.  No imports, no DOM: tested in test/shares.test.mjs and
+// Pure helpers of the shared views ("Görünümü kaydet / paylaş", "Paylaşımlar").
+// No imports, no DOM: tested in test/shares.test.mjs and
 // used by lib/shares-ui.mjs.
 
 /** The shortest note a save (or a change of the sharing) is allowed with, trimmed; the server's rule (db/shared-views.mjs). */

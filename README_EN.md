@@ -45,7 +45,6 @@ Version: **1.2.4** (the server and the add-in share the same version number).
   - [Building the add-in](#building-the-add-in)
 - [Tests](#tests)
 - [Making a release](#making-a-release)
-- [Detailed documents](#detailed-documents)
 - [License](#license)
 
 ---
@@ -88,7 +87,6 @@ flowchart LR
 | `viewer/addin/` | Office Add-in manifest and task pane page; under `dist/` the downloadable package of the XLL add-in (`K-Tech_addons.zip`, `version.txt`) |
 | `addin-xll/` | C# source of the XLL add-in (Excel-DNA, .NET Framework 4.8), `kur.bat`, `kaldir.bat`, `guncelle.ps1`, `build.bat`, tests |
 | `test/` | Node tests (`node --test`) |
-| `docs/` | Detailed documents (in Turkish): [`sunucu.md`](docs/sunucu.md) (server), [`excel-eklentisi.md`](docs/excel-eklentisi.md) (Excel add-in) |
 | `docker-compose.yml` | PostgreSQL 17 for development |
 | `Dockerfile` | Docker image of the server |
 | `start.bat`, `start.sh` | Scripts that start the server from environment variables |
@@ -325,8 +323,6 @@ In database mode every path except `/addin/`, `/login`, `/api/login` and the ins
 | `POST /api/install/db`, `POST /api/install/mail`, `POST /api/install` | Install wizard (only while awaiting setup) |
 | `GET /addin/...` | Add-in manifest, task pane page, icons, `K-Tech_addons.zip`, `version.txt` (no session needed) |
 
-For the rules and answer formats of shared views see [docs/sunucu.md](docs/sunucu.md#3-kayıtlı-ve-paylaşılan-görünümler) (in Turkish).
-
 ### Server troubleshooting
 
 | Symptom | Cause and fix |
@@ -515,7 +511,6 @@ npm test                 # node --test: server, sharing, index, add-in logic, xl
 - `test/server.test.mjs` starts the server as a child process in a temporary folder, with its own `.env` file and a random port; it does not touch the developer's `.env` or `models/` folder.
 - The database tests are configured with `XKT_TEST_PGHOST`, `XKT_TEST_PGPORT`, `XKT_TEST_PGUSER`, `XKT_TEST_PGPASSWORD`. The defaults are `127.0.0.1`, `5433`, `httpdjcp1_xkt`; without a password, `POSTGRES_PASSWORD` is read from `.env`. If the database cannot be reached these tests are skipped, so run `docker compose up -d` first for a full run.
 - The add-in's C# tests run inside `build.bat`, the script tests with `addin-xll\tests\scripts.test.ps1` ([Building the add-in](#building-the-add-in)).
-- Manual checklist for real Excel (in Turkish): [`docs/superpowers/plans/2026-11-15-excel-elle-denetim.md`](docs/superpowers/plans/2026-11-15-excel-elle-denetim.md).
 
 ## Making a release
 
@@ -526,15 +521,6 @@ The server and the add-in carry the same version number.
 3. Run `addin-xll\build.bat`. If the tests pass, `viewer\addin\dist\K-Tech_addons.zip` and `viewer\addin\dist\version.txt` are written again.
 4. Run `npm test` and commit the changed files together.
 5. Update the server. The update banner appears in the users' viewers.
-
-## Detailed documents
-
-The detailed documents are in Turkish.
-
-- [`docs/sunucu.md`](docs/sunucu.md): caching and range requests, attribute index, saved and shared views, session management, login throttle, viewer shortcuts and the attribute panel.
-- [`docs/excel-eklentisi.md`](docs/excel-eklentisi.md): every rule and message of the Excel add-in, update details and troubleshooting.
-- [`addin-xll/OKUBENI.txt`](addin-xll/OKUBENI.txt): the short installation note that goes to users with the add-in package.
-- `docs/superpowers/`: design documents and implementation plans of the features.
 
 ## License
 

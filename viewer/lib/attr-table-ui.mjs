@@ -1,5 +1,4 @@
-// The attribute table dialog (#attrTable, ☰ in the "Öznitelikler" panel header): spec
-// docs/superpowers/specs/2026-11-15-attribute-table-design.md.  Two tabs:
+// The attribute table dialog (#attrTable, ☰ in the "Öznitelikler" panel header).  Two tabs:
 //   "Yüklü bileşenler"  one row per loaded component with attributes, one column per panel field ("Gösterilecek alanlar");
 //                       column filters (AND, Turkish case-insensitive substring), header sort (asc → desc → off), rows
 //                       select / fit in the model, "Süzülenleri seç", Excel export of the filtered + sorted rows.

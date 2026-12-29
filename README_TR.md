@@ -43,7 +43,6 @@ Sürüm: **1.2.4** (sunucu ve eklenti aynı sürüm numarasını taşır).
   - [Eklentiyi derlemek](#eklentiyi-derlemek)
 - [Testler](#testler)
 - [Sürüm çıkarma](#sürüm-çıkarma)
-- [Ayrıntılı belgeler](#ayrıntılı-belgeler)
 - [Lisans](#lisans)
 
 ---
@@ -86,7 +85,6 @@ flowchart LR
 | `viewer/addin/` | Office Add-in manifesti ve bölme sayfası; `dist/` altında XLL eklentisinin indirilen paketi (`K-Tech_addons.zip`, `version.txt`) |
 | `addin-xll/` | XLL eklentisinin C# kaynağı (Excel-DNA, .NET Framework 4.8), `kur.bat`, `kaldir.bat`, `guncelle.ps1`, `build.bat`, testler |
 | `test/` | Node testleri (`node --test`) |
-| `docs/` | Ayrıntılı belgeler: [`sunucu.md`](docs/sunucu.md), [`excel-eklentisi.md`](docs/excel-eklentisi.md) |
 | `docker-compose.yml` | Geliştirme için PostgreSQL 17 |
 | `Dockerfile` | Sunucunun Docker imajı |
 | `start.bat`, `start.sh` | Sunucuyu ortam değişkenleriyle başlatan betikler |
@@ -323,8 +321,6 @@ Veritabanlı kipte `/addin/`, `/login`, `/api/login` ve kurulum yolları dışı
 | `POST /api/install/db`, `POST /api/install/mail`, `POST /api/install` | Kurulum sihirbazı (yalnız kurulum bekliyorken) |
 | `GET /addin/...` | Eklenti manifesti, bölme sayfası, simgeler, `K-Tech_addons.zip`, `version.txt` (oturum istemez) |
 
-Paylaşılan görünümlerin kuralları ve yanıt biçimleri için [docs/sunucu.md](docs/sunucu.md#3-kayıtlı-ve-paylaşılan-görünümler) belgesine bakın.
-
 ### Sunucu sorun giderme
 
 | Belirti | Neden ve çözüm |
@@ -513,7 +509,6 @@ npm test                 # node --test: sunucu, paylaşım, dizin, eklenti mant�
 - `test/server.test.mjs` sunucuyu alt süreç olarak, geçici bir klasörde, kendi `.env` dosyası ve rastgele bir portla başlatır; geliştiricinin `.env` dosyasına ve `models/` klasörüne dokunmaz.
 - Veritabanı testleri `XKT_TEST_PGHOST`, `XKT_TEST_PGPORT`, `XKT_TEST_PGUSER`, `XKT_TEST_PGPASSWORD` ile ayarlanır. Varsayılanlar `127.0.0.1`, `5433`, `httpdjcp1_xkt`; parola verilmezse `.env` içindeki `POSTGRES_PASSWORD` okunur. Veritabanına bağlanılamazsa bu testler atlanır, bu yüzden tam bir çalıştırma için önce `docker compose up -d`.
 - Eklentinin C# testleri `build.bat` içinde, betik testleri `addin-xll\tests\scripts.test.ps1` ile çalışır ([Eklentiyi derlemek](#eklentiyi-derlemek)).
-- Gerçek Excel'de elle denetim listesi: [`docs/superpowers/plans/2026-11-15-excel-elle-denetim.md`](docs/superpowers/plans/2026-11-15-excel-elle-denetim.md).
 
 ## Sürüm çıkarma
 
@@ -524,13 +519,6 @@ Sunucu ve eklenti aynı sürüm numarasını taşır.
 3. `addin-xll\build.bat` çalıştırın. Testler geçerse `viewer\addin\dist\K-Tech_addons.zip` ve `viewer\addin\dist\version.txt` yeniden yazılır.
 4. `npm test` çalıştırın, değişen dosyaları birlikte commit'leyin.
 5. Sunucuyu güncelleyin. Kullanıcıların görüntüleyicisinde güncelleme şeridi çıkar.
-
-## Ayrıntılı belgeler
-
-- [`docs/sunucu.md`](docs/sunucu.md): önbellek ve aralık istekleri, öznitelik dizini, kayıtlı ve paylaşılan görünümler, oturum yönetimi, giriş sınırı, görüntüleyici kısayolları ve öznitelik paneli.
-- [`docs/excel-eklentisi.md`](docs/excel-eklentisi.md): Excel eklentisinin bütün kuralları, iletileri, güncelleme ayrıntıları ve sorun giderme.
-- [`addin-xll/OKUBENI.txt`](addin-xll/OKUBENI.txt): eklenti paketiyle kullanıcıya giden kısa kurulum notu.
-- `docs/superpowers/`: özelliklerin tasarım belgeleri ve uygulama planları.
 
 ## Lisans
 
