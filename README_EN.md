@@ -527,5 +527,5 @@ The server and the add-in carry the same version number.
 This application (the server, the viewer and the Excel add-in) is licensed under the **GNU Affero General Public License v3.0** (AGPL-3.0); the text is in the [LICENSE](LICENSE) file.
 
 - The viewer uses the AGPL-3.0 licensed [xeokit SDK](https://github.com/xeokit/xeokit-sdk) (© Creoox AG) and carries it under `viewer/lib/xeokit/`. Closed-source use requires a [commercial xeokit license](https://xeokit.io/#pricing).
-- Under AGPL-3.0, anyone who modifies this application and offers it as a network service must also offer the modified source code to its users. The source code of this version: https://github.com/kabayel/xeokit-sdk/tree/k-tech-viewer
+- Under AGPL-3.0, anyone who modifies this application and offers it as a network service must also offer the modified source code to its users. The source code of this version: https://github.com/kabayel/xeokit
 - The npm packages (`pg`, `nodemailer`), Excel-DNA and Microsoft WebView2 come under their own licenses.

@@ -525,5 +525,5 @@ Sunucu ve eklenti aynı sürüm numarasını taşır.
 Bu uygulama (sunucu, görüntüleyici ve Excel eklentisi) **GNU Affero General Public License v3.0** (AGPL-3.0) ile lisanslanmıştır; metni [LICENSE](LICENSE) dosyasındadır.
 
 - Görüntüleyici, AGPL-3.0 lisanslı [xeokit SDK](https://github.com/xeokit/xeokit-sdk)'yı (© Creoox AG) kullanır ve `viewer/lib/xeokit/` altında taşır. Kapalı kaynak kullanım için xeokit'in [ticari lisansı](https://xeokit.io/#pricing) gerekir.
-- AGPL-3.0'a göre bu uygulamayı değiştirip bir ağ hizmeti olarak sunan kişi, kullanıcılarına değiştirilmiş kaynak kodu da sunmalıdır. Bu sürümün kaynak kodu: https://github.com/kabayel/xeokit-sdk/tree/k-tech-viewer
+- AGPL-3.0'a göre bu uygulamayı değiştirip bir ağ hizmeti olarak sunan kişi, kullanıcılarına değiştirilmiş kaynak kodu da sunmalıdır. Bu sürümün kaynak kodu: https://github.com/kabayel/xeokit
 - npm paketleri (`pg`, `nodemailer`), Excel-DNA ve Microsoft WebView2 kendi lisanslarıyla gelir.
